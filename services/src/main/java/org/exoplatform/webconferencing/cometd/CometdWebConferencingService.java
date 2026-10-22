@@ -108,6 +108,7 @@ import org.exoplatform.webconferencing.IdentityStateException;
 import org.exoplatform.webconferencing.InvitedIdentity;
 import org.exoplatform.webconferencing.UserCallListener;
 import org.exoplatform.webconferencing.UserState;
+import org.exoplatform.webconferencing.WebConferencingException;
 import org.exoplatform.webconferencing.WebConferencingService;
 import org.exoplatform.webconferencing.client.ErrorInfo;
 import org.exoplatform.webconferencing.cometd.CometdWebConferencingService.CallService.CallChannelContext.CallClient;
@@ -1388,12 +1389,7 @@ public class CometdWebConferencingService implements Startable {
               @Override
               void execute(ExoContainer exoContainer) {
                 try {
-                  CallInfo call = webConferencing.getCall(callId);
-                  if (call != null) {
-                    // may be need leave all them and let that logic to stop the
-                    // call?
-                    webConferencing.stopCall(callId, !call.getOwner().isGroup());
-                  }
+                  stopCallOfRemovedChannel(callId);
                 } catch (Exception e) {
                   LOG.error("Error reading call " + callId, e);
                 }
@@ -2221,6 +2217,21 @@ public class CometdWebConferencingService implements Startable {
 
     // Thread executors
     this.callHandlers = createThreadExecutor(CALL_THREAD_PREFIX, CALL_MAX_FACTOR, CALL_QUEUE_FACTOR);
+  }
+
+  /**
+   * Stops a call whose channel has no subscriber left: its parties are assumed gone. A call read as stopped, as
+   * the leave of its last party leaves it, is not stopped again. The read takes no lock: a leave still running on
+   * another handler thread can stop the call after this read.
+   *
+   * @param callId the call id
+   * @throws WebConferencingException if the call cannot be read or stopped
+   */
+  protected void stopCallOfRemovedChannel(String callId) throws WebConferencingException {
+    CallInfo call = webConferencing.getCall(callId);
+    if (call != null && !CallState.STOPPED.equals(call.getState())) {
+      webConferencing.stopCall(callId, !call.getOwner().isGroup());
+    }
   }
 
   /**
