@@ -212,6 +212,53 @@ class WebConferencingServiceMultiClientTest {
     assertTrue(leavedEvents.isEmpty());
   }
 
+  /** The window's connection ended: the leave applies, the window being one the user is in the call from. */
+  @Test
+  void aLeaveFromAClientWhoseConnectionEndedAppliesWhenTheUserIsInTheCallFromIt() throws Exception {
+    CallInfo call = startedCall(new UserInfo(CALLER, "Root", "Root"),
+                                participant(CALLER, UserState.JOINED, "caller-client"),
+                                participant(CALLEE, UserState.JOINED, LAPTOP + "," + PHONE));
+
+    service.leaveCallFromClient(CALL_ID, CALLEE, LAPTOP);
+
+    assertEquals(PHONE, participantOf(call, CALLEE).getClientId());
+    assertEquals(UserState.JOINED, participantOf(call, CALLEE).getState());
+  }
+
+  /**
+   * A window's connection ended, its leave applied once the leave grace time passed: meanwhile the call ended
+   * and was started again, which the user is not in from that window. The leave does not touch it.
+   */
+  @Test
+  void aLeaveFromAClientWhoseConnectionEndedChangesNothingOnACallStartedAgain() throws Exception {
+    CallInfo call = startedCall(new UserInfo(CALLER, "Root", "Root"),
+                                participant(CALLER, UserState.JOINED, "caller-client"),
+                                participant(CALLEE, UserState.LEAVED, null));
+
+    service.leaveCallFromClient(CALL_ID, CALLEE, LAPTOP);
+
+    assertEquals(UserState.LEAVED, participantOf(call, CALLEE).getState());
+    verify(service, never()).updateParticipant(anyString(), any(UserInfo.class));
+    verify(service, never()).stopCall(any(CallInfo.class), anyString(), anyBoolean());
+  }
+
+  /** A call window leaves the call, then its subscription to the call ends: the user is not said gone twice. */
+  @Test
+  void aClientWhoseConnectionEndsOnceItLeftChangesNothing() throws Exception {
+    CallInfo call = startedCall(space(),
+                                participant(CALLER, UserState.JOINED, "caller-client"),
+                                participant(CALLEE, UserState.JOINED, LAPTOP),
+                                participant(OTHER, UserState.JOINED, "other-client"));
+
+    service.leaveCall(CALL_ID, CALLEE, LAPTOP);
+    leavedEvents.clear();
+    service.leaveCallFromClient(CALL_ID, CALLEE, LAPTOP);
+
+    assertEquals(UserState.LEAVED, participantOf(call, CALLEE).getState());
+    verify(service, times(1)).updateParticipant(CALL_ID, participantOf(call, CALLEE));
+    assertTrue(leavedEvents.isEmpty());
+  }
+
   @Test
   void aLeaveOfAUserInTheCallFromNoClientLeavesAsBefore() throws Exception {
     CallInfo call = startedCall(space(),
