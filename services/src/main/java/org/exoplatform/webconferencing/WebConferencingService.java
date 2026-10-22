@@ -54,6 +54,7 @@ import jakarta.persistence.PersistenceException;
 
 import org.apache.commons.fileupload2.core.FileUploadException;
 import org.apache.commons.lang3.RandomStringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.picocontainer.Startable;
@@ -71,6 +72,7 @@ import org.exoplatform.container.component.ComponentPlugin;
 import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.PropertiesParam;
+import org.exoplatform.container.xml.ValueParam;
 import org.exoplatform.ecm.utils.permission.PermissionUtil;
 import org.exoplatform.services.cms.documents.DocumentService;
 import org.exoplatform.services.cms.link.LinkManager;
@@ -206,6 +208,24 @@ public class WebConferencingService implements Startable {
 
   /** The Constant SECRET_KEY. */
   protected static final String SECRET_KEY                   = "secret-key";
+
+  /**
+   * The init param holding how long, in seconds, the leave of a call window whose connection ended waits, once
+   * Cometd detected that end: a window reloaded joins again meanwhile and stays in the call.
+   */
+  protected static final String LEAVE_GRACE_TIME             = "leave-grace-time";
+
+  /** The default leave grace time, in seconds. */
+  protected static final long   DEFAULT_LEAVE_GRACE_TIME     = 0;
+
+  /** The longest leave grace time, in seconds. */
+  protected static final long   MAX_LEAVE_GRACE_TIME         = Integer.MAX_VALUE / 1000;
+
+  /**
+   * How much later than in memory the start date of a call may read from the storage, in milliseconds: a
+   * storage keeping whole seconds rounds the fraction up or down.
+   */
+  public static final long      LAST_DATE_PRECISION          = 1000;
 
   protected static final String VIDEO_CONFERENCE_IS_ENABLED  = "videoConferenceEnabled";
 
@@ -365,6 +385,9 @@ public class WebConferencingService implements Startable {
 
   /** The secret key. */
   protected final String                             secretKey;
+
+  /** How long, in seconds, the leave of a call window whose connection ended waits. */
+  protected final long                               leaveGraceTime;
 
   /** The organization. */
   protected final OrganizationService                organization;
@@ -532,6 +555,7 @@ public class WebConferencingService implements Startable {
     this.authenticator = authenticator;
     PropertiesParam jwtSecretParam = initParams.getPropertiesParam(JWT_CONFIGURATION_PROPERTIES);
     this.secretKey = jwtSecretParam.getProperty(SECRET_KEY);
+    this.leaveGraceTime = readLeaveGraceTime(initParams);
     this.shareService = shareService;
     this.linkManager = linkManager;
     try {
@@ -539,6 +563,22 @@ public class WebConferencingService implements Startable {
     } catch (Exception e) {
       LOG.error("Error initializing codecs", e);
     }
+  }
+
+  private static long readLeaveGraceTime(InitParams initParams) {
+    ValueParam param = initParams.getValueParam(LEAVE_GRACE_TIME);
+    if (param != null && StringUtils.isNotBlank(param.getValue())) {
+      try {
+        long graceTime = Long.parseLong(param.getValue().trim());
+        if (graceTime >= 0 && graceTime <= MAX_LEAVE_GRACE_TIME) {
+          return graceTime;
+        }
+      } catch (NumberFormatException e) {
+        // logged below
+      }
+      LOG.warn("Wrong {} value '{}', using {} seconds", LEAVE_GRACE_TIME, param.getValue(), DEFAULT_LEAVE_GRACE_TIME);
+    }
+    return DEFAULT_LEAVE_GRACE_TIME;
   }
 
   protected UserInfo userInfo(String id) throws IdentityStateException {
@@ -1754,6 +1794,29 @@ public class WebConferencingService implements Startable {
   }
 
   /**
+   * Leaves a call from a client whose connection to it ended, only when the participant is in the call from
+   * that client: a leave applied late, once the leave grace time passed (see {@link #getLeaveGraceTime()}),
+   * changes nothing on a call started again since, which the participant is not in from that client.
+   *
+   * @param callId the call id
+   * @param partId the participant id
+   * @param clientId the client whose connection ended
+   * @return the call info or <code>null</code> if call not found
+   * @throws InvalidCallException if call in erroneous state and cannot be used, details are in caused
+   *           exception
+   */
+  public CallInfo leaveCallFromClient(String callId, String partId, String clientId) throws InvalidCallException {
+    CallInfo call = getCall(callId);
+    if (call != null && call.getParticipants()
+                            .stream()
+                            .anyMatch(part -> partId.equals(part.getId()) && part.hasSameClientId(clientId))) {
+      return leaveCall(callId, partId, clientId);
+    }
+    LOG.debug("Participant {} is not in the call {} from client {}, its leave changes nothing", partId, callId, clientId);
+    return call;
+  }
+
+  /**
    * Removes a client the participant leaves the call from, and tells if the participant is still in the call
    * from another client. A client the participant is not in the call from is not removed, and still tells so
    * while the participant has other clients. The remaining clients are saved when the leaving one was removed.
@@ -2587,6 +2650,19 @@ public class WebConferencingService implements Startable {
   @Override
   public void stop() {
     // nothing
+  }
+
+  /**
+   * Gets how long, in seconds, the leave of a call window whose connection to its call ended waits before it
+   * applies, counted from when Cometd detected that end (its session expiry for a window that unloaded without a
+   * word, about 10 seconds over WebSocket): a window reloaded that joins the call again meanwhile from a new
+   * client, or a window reconnected that subscribed to the call again with the same client, keeps its user in the
+   * call. <code>0</code> applies the leave once that end is detected.
+   *
+   * @return the leave grace time in seconds
+   */
+  public long getLeaveGraceTime() {
+    return leaveGraceTime;
   }
 
   /**
