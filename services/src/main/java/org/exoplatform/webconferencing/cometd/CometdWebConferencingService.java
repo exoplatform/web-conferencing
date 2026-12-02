@@ -2038,7 +2038,8 @@ public class CometdWebConferencingService implements Startable {
                                                                          partIds,
                                                                          spaceNames,
                                                                          startD,
-                                                                         endD);
+                                                                         endD,
+                                                                         asEventId(info.get("eventId")));
                               caller.result(asJSON(call));
                             } catch (CallInfoException e) {
                               // aka BAD_REQUEST - user did bad input, need to retry or reuse existing call
@@ -2124,7 +2125,8 @@ public class CometdWebConferencingService implements Startable {
                                                                        spaceNames,
                                                                        start,
                                                                        startD,
-                                                                       endD);
+                                                                       endD,
+                                                                       asEventId(arguments.get("eventId")));
                             caller.result(asJSON(call));
                           } catch (CallInfoException e) {
                             // aka BAD_REQUEST - user did bad input, need to retry or reuse existing call
@@ -2615,7 +2617,8 @@ public class CometdWebConferencingService implements Startable {
         return true;
       }
       if (service.isOnCall(call, userId)) {
-        if (isCallChange(command, arguments) && !service.canChangeCall(call, userId)) {
+        if ((isCallChange(command, arguments) || isGuestOfAnother(command, arguments, userId))
+            && !service.canChangeCall(call, userId, eventIdOf(command, arguments))) {
           return false;
         }
         checkedCall[0] = call;
@@ -2640,6 +2643,35 @@ public class CometdWebConferencingService implements Startable {
    * @param arguments the arguments of the command
    * @return <code>true</code> if the command changes the call
    */
+  private boolean isGuestOfAnother(String command, Map<String, Object> arguments, String userId) {
+    return COMMAND_ADD_GUEST.equals(command) && !userId.equals(asString(arguments.get("guestId")));
+  }
+
+  /**
+   * Gives the id of the agenda event a command comes from: in the information of an update, in the arguments of
+   * any other command.
+   *
+   * @param command the command
+   * @param arguments the arguments of the command
+   * @return the event id, or <code>null</code> when the command names none
+   */
+  private String eventIdOf(String command, Map<String, Object> arguments) {
+    if (COMMAND_UPDATE.equals(command) && arguments.get("info") instanceof Map<?, ?> info) {
+      return asEventId(info.get("eventId"));
+    }
+    return asEventId(arguments.get("eventId"));
+  }
+
+  /**
+   * Reads the id of an agenda event, sent as a string or as a number.
+   *
+   * @param obj the argument
+   * @return the id as a string, or <code>null</code> when the argument is neither
+   */
+  private String asEventId(Object obj) {
+    return obj instanceof Number number ? String.valueOf(number.longValue()) : asString(obj);
+  }
+
   private boolean isCallChange(String command, Map<String, Object> arguments) {
     return COMMAND_DELETE.equals(command) || COMMAND_UPDATE_INVITES.equals(command)
         || (COMMAND_UPDATE.equals(command) && (arguments.get("info") != null || arguments.get("participants") != null));

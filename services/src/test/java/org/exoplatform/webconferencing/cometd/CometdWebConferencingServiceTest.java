@@ -106,7 +106,7 @@ public class CometdWebConferencingServiceTest {
     webConferencing = mock(WebConferencingService.class);
     // The service's own rule decides, on what the test stubs of the admission
     when(webConferencing.isOnCall(any(), anyString())).thenCallRealMethod();
-    when(webConferencing.canChangeCall(any(), anyString())).thenReturn(true);
+    when(webConferencing.canChangeCall(any(), anyString(), any())).thenReturn(true);
     session = mock(ServerSession.class);
     when(exoBayeux.isSubscribed(SESSION_USER, SESSION_ID)).thenReturn(true);
     callLogs = mock(CallLogService.class);
@@ -338,7 +338,7 @@ public class CometdWebConferencingServiceTest {
   public void testAttendeeOfAnEventCallWhoMayNotChangeItStillStopsItsCallState() throws Exception {
     CallInfo call = callOf(new TestEvent(SESSION_USER));
     when(webConferencing.getCall(CALL_ID)).thenReturn(call);
-    when(webConferencing.canChangeCall(call, SESSION_USER)).thenReturn(false);
+    when(webConferencing.canChangeCall(call, SESSION_USER, null)).thenReturn(false);
     when(webConferencing.stopCall(CALL_ID, false)).thenReturn(call);
 
     runCallCommand(SESSION_USER, "update", Map.of("state", "stopped"));
@@ -355,9 +355,64 @@ public class CometdWebConferencingServiceTest {
 
     runCallCommand(SESSION_USER, "delete", Map.of());
 
-    verify(webConferencing).canChangeCall(call, SESSION_USER);
+    verify(webConferencing).canChangeCall(call, SESSION_USER, null);
     verify(webConferencing).stopCall(CALL_ID, true);
     verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testDeleteFromAnEventAsksTheChangeRightOfThatEvent() throws Exception {
+    CallInfo call = callOf(new TestEvent(SESSION_USER));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.canChangeCall(call, SESSION_USER, "42")).thenReturn(false);
+
+    runCallCommand(SESSION_USER, "delete", Map.of("eventId", "42"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).stopCall(anyString(), anyBoolean());
+  }
+
+  @Test
+  public void testDeleteFromAnEventSendingItsIdAsANumberAsksTheChangeRightOfThatEvent() throws Exception {
+    CallInfo call = callOf(new TestEvent(SESSION_USER));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.canChangeCall(call, SESSION_USER, "42")).thenReturn(false);
+
+    runCallCommand(SESSION_USER, "delete", Map.of("eventId", 42L));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing).canChangeCall(call, SESSION_USER, "42");
+  }
+
+  @Test
+  public void testUpdateFromAnEventAsksTheChangeRightOfThatEvent() throws Exception {
+    CallInfo call = callOf(new TestEvent(SESSION_USER));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.canChangeCall(call, SESSION_USER, "42")).thenReturn(false);
+
+    runCallCommand(SESSION_USER, "update", Map.of("info", Map.of("eventId", "42", "participants", "john")));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing).canChangeCall(call, SESSION_USER, "42");
+  }
+
+  @Test
+  public void testAttendeeWhoMayNotChangeAnEventCallAddsOnlyThemselvesAsGuest() throws Exception {
+    attendeeOfAnEventCallWhoMayNotChangeIt();
+
+    runCallCommand(SESSION_USER, "add_guest", Map.of("guestId", "guest-1"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).addGuest(anyString(), anyString());
+  }
+
+  @Test
+  public void testAttendeeOfAnEventCallAddsThemselvesAsGuest() throws Exception {
+    attendeeOfAnEventCallWhoMayNotChangeIt();
+
+    runCallCommand(SESSION_USER, "add_guest", Map.of("guestId", SESSION_USER));
+
+    verify(webConferencing).addGuest(CALL_ID, SESSION_USER);
   }
 
   @Test
@@ -553,7 +608,7 @@ public class CometdWebConferencingServiceTest {
   private void attendeeOfAnEventCallWhoMayNotChangeIt() throws Exception {
     CallInfo call = callOf(new TestEvent(SESSION_USER));
     when(webConferencing.getCall(CALL_ID)).thenReturn(call);
-    when(webConferencing.canChangeCall(call, SESSION_USER)).thenReturn(false);
+    when(webConferencing.canChangeCall(call, SESSION_USER, null)).thenReturn(false);
   }
 
   /** An event owner the JSON generator can read, as it reads a call answered to the client. */

@@ -19,6 +19,7 @@
 package org.exoplatform.webconferencing;
 
 import org.exoplatform.agenda.model.Calendar;
+import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.service.AgendaCalendarService;
 import org.exoplatform.agenda.service.AgendaEventService;
 import org.exoplatform.container.ExoContainer;
@@ -49,6 +50,26 @@ final class AgendaEventCalendarRights implements EventCalendarRights {
    * @param container the container holding the agenda services
    * @return the agenda's rights, or {@link EventCalendarRights#NONE} if the container has no agenda services
    */
+  /**
+   * {@inheritDoc} The event is the agenda's, read without the user's time zone; an event of a deleted calendar, or of
+   * a calendar of another owner, gives no right. A failure of the agenda is read as no right.
+   */
+  @Override
+  public boolean canUpdateEvent(long eventId, long ownerIdentityId, long userIdentityId) {
+    try {
+      Event event = eventService.getEventById(eventId);
+      if (event == null) {
+        return false;
+      }
+      Calendar calendar = calendarService.getCalendarById(event.getCalendarId());
+      return calendar != null && !calendar.isDeleted() && calendar.getOwnerId() == ownerIdentityId
+          && eventService.canUpdateEvent(event, userIdentityId);
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot tell whether user identity {} may edit event {}", userIdentityId, eventId, e);
+      return false;
+    }
+  }
+
   static EventCalendarRights of(ExoContainer container) {
     AgendaCalendarService calendars = container.getComponentInstanceOfType(AgendaCalendarService.class);
     AgendaEventService events = container.getComponentInstanceOfType(AgendaEventService.class);

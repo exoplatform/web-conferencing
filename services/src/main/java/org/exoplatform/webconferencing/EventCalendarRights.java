@@ -36,4 +36,17 @@ interface EventCalendarRights {
    * @return <code>true</code> if the agenda lets the user create events in one of the owner's calendars
    */
   boolean canCreateEventIn(long ownerIdentityId, long userIdentityId);
+
+  /**
+   * Tells whether a user may edit an event of a calendar of the owner: the event exists, its calendar belongs to the
+   * owner, and the agenda lets the user update it.
+   *
+   * @param eventId the event id
+   * @param ownerIdentityId the identity id of the owner the event's calendar must belong to
+   * @param userIdentityId the identity id of the user
+   * @return <code>true</code> if the user may edit the event, <code>false</code> by default
+   */
+  default boolean canUpdateEvent(long eventId, long ownerIdentityId, long userIdentityId) {
+    return false;
+  }
 }

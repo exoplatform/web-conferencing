@@ -527,6 +527,54 @@ class WebConferencingServiceCallRightsTest {
     assertTrue(webConferencing.canChangeCall(spaceCall, "eve"));
   }
 
+  @Test
+  void testEventCallIsChangedFromAnEventByWhoeverTheAgendaLetsEditThatEvent() throws Exception {
+    maryHostingThePersonalEvent();
+    userWithIdentity("eve", "8");
+    when(eventCalendarRights.canUpdateEvent(42L, 5L, 8L)).thenReturn(true);
+    CallInfo eventCall = callOf("c1", group(OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "eve"));
+
+    assertTrue(webConferencing.canChangeCall(eventCall, "eve", "42"));
+    assertFalse(webConferencing.canChangeCall(eventCall, "eve", "43"));
+    // without an event, or with an id that is not one, the calendar rule applies
+    assertFalse(webConferencing.canChangeCall(eventCall, "eve", null));
+    assertFalse(webConferencing.canChangeCall(eventCall, "eve", "42;1"));
+    verify(eventCalendarRights, never()).canUpdateEvent(anyLong(), eq(5L), eq(1L));
+  }
+
+  @Test
+  void testEventCallIsStillChangedByWhoMayCreateEventsInTheHostCalendarWhenTheAgendaRefusesTheEvent() throws Exception {
+    maryHostingThePersonalEvent();
+    userWithIdentity("mary", OWNER_ID);
+    CallInfo eventCall = callOf("c1", group(OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "mary"));
+
+    // an event deleted meanwhile, or moved to another calendar by its save, is refused by the agenda
+    assertTrue(webConferencing.canChangeCall(eventCall, "mary", "42"));
+    verify(eventCalendarRights).canUpdateEvent(42L, Long.parseLong(OWNER_ID), Long.parseLong(OWNER_ID));
+    // a date of a series not saved on its own has no id of its own
+    assertTrue(webConferencing.canChangeCall(eventCall, "mary", "0"));
+    verify(eventCalendarRights, never()).canUpdateEvent(eq(0L), anyLong(), anyLong());
+  }
+
+  @Test
+  void testCallOfAnEventIsCreatedFromItByAnAttendeeTheAgendaLetsUpdateIt() throws Exception {
+    maryHostingThePersonalEvent();
+    userWithIdentity("paul", "7");
+    when(eventCalendarRights.canUpdateEvent(42L, 5L, 7L)).thenReturn(true);
+    doReturn(null).when(webConferencing).findCallById("new", true);
+    doThrow(new CallConflictException("end of the test")).when(webConferencing).invalidateCall("new", true);
+
+    asUser("paul");
+    assertThrows(CallConflictException.class,
+                 () -> webConferencing.createCall("new", OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "Event",
+                                                  "jitsi", List.of("paul"), null, false, null, null, "42"));
+    assertThrows(CallArgumentException.class,
+                 () -> webConferencing.createCall("new", OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "Event",
+                                                  "jitsi", List.of("paul"), null, false, null, null, null));
+
+    verify(webConferencing).invalidateCall("new", true);
+  }
+
   private void updateCallOwner(String callId, String ownerId, String ownerType) throws Exception {
     webConferencing.updateCall(callId, ownerId, ownerType, "Call", "jitsi", List.of("mary"), List.of(), null, null);
   }

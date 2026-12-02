@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -36,6 +38,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import org.exoplatform.agenda.model.Calendar;
+import org.exoplatform.agenda.model.Event;
 import org.exoplatform.agenda.service.AgendaCalendarService;
 import org.exoplatform.agenda.service.AgendaEventService;
 import org.exoplatform.container.ExoContainer;
@@ -126,6 +129,51 @@ class AgendaEventCalendarRightsTest {
     assertInstanceOf(AgendaEventCalendarRights.class, rights);
     assertSame(rights, webConferencing.eventCalendarRights());
     verify(container, times(1)).getComponentInstanceOfType(AgendaEventService.class);
+  }
+
+  @Test
+  void testUserMayEditAnEventOfTheOwnerWhenTheAgendaLetsThemUpdateIt() {
+    Calendar personal = calendar(12, false);
+    Event event = event(42, 12);
+    when(eventService.getEventById(42)).thenReturn(event);
+    when(calendarService.getCalendarById(12)).thenReturn(personal);
+    when(eventService.canUpdateEvent(event, 7)).thenReturn(true);
+
+    assertTrue(rights().canUpdateEvent(42, 5, 7));
+    assertFalse(rights().canUpdateEvent(42, 5, 8));
+  }
+
+  @Test
+  void testEventOfAnotherOwnerOrOfADeletedCalendarGivesNoEditRight() {
+    Calendar deleted = calendar(12, true);
+    Calendar other = calendar(13, false);
+    other.setOwnerId(6);
+    Event inDeleted = event(42, 12);
+    Event ofOther = event(43, 13);
+    when(eventService.getEventById(42)).thenReturn(inDeleted);
+    when(eventService.getEventById(43)).thenReturn(ofOther);
+    when(calendarService.getCalendarById(12)).thenReturn(deleted);
+    when(calendarService.getCalendarById(13)).thenReturn(other);
+    when(eventService.canUpdateEvent(any(), anyLong())).thenReturn(true);
+
+    assertFalse(rights().canUpdateEvent(42, 5, 7));
+    assertFalse(rights().canUpdateEvent(43, 5, 7));
+    assertFalse(rights().canUpdateEvent(44, 5, 7));
+  }
+
+  @Test
+  void testFailureOfTheAgendaIsReadAsNoEditRight() {
+    when(eventService.getEventById(42)).thenThrow(new IllegalStateException("broken"));
+
+    assertFalse(rights().canUpdateEvent(42, 5, 7));
+    assertFalse(EventCalendarRights.NONE.canUpdateEvent(42, 5, 7));
+  }
+
+  private static Event event(long id, long calendarId) {
+    Event event = new Event();
+    event.setId(id);
+    event.setCalendarId(calendarId);
+    return event;
   }
 
   private EventCalendarRights rights() {

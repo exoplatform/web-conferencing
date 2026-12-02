@@ -972,9 +972,23 @@ public class WebConferencingService implements Startable {
    * @return <code>true</code> if the user may change the call
    */
   public boolean canChangeCall(CallInfo call, String userId) {
+    return canChangeCall(call, userId, null);
+  }
+
+  /**
+   * Tells whether a user on a call may change it, as {@link #canChangeCall(CallInfo, String)} does, for a change
+   * coming from an event of the agenda: the call of an event is then changed by whoever may change the event's web
+   * conference, and also by whoever the agenda lets edit that event, an event of the call's host.
+   *
+   * @param call the call
+   * @param userId the user id, may be <code>null</code>
+   * @param eventId the id of the agenda event the change comes from, <code>null</code> when it comes from none
+   * @return <code>true</code> if the user may change the call
+   */
+  public boolean canChangeCall(CallInfo call, String userId, String eventId) {
     IdentityInfo owner = call.getOwner();
     if (owner != null && OWNER_TYPE_SPACEEVENT.equals(owner.getType())) {
-      return canHostEventCall(owner.getId(), userId);
+      return canHostEventCall(owner.getId(), userId, eventId);
     }
     return true;
   }
@@ -986,12 +1000,33 @@ public class WebConferencingService implements Startable {
    * @param userName the user name, may be <code>null</code>
    * @return <code>true</code> if the host exists and the user may create or change the event's web conference
    */
-  private boolean canHostEventCall(String hostIdentityId, String userName) {
+  private boolean canHostEventCall(String hostIdentityId, String userName, String eventId) {
     if (userName == null) {
       return false;
     }
     Identity host = socialIdentityManager.getIdentity(hostIdentityId);
-    return host != null && canHostEventCall(host, userName);
+    if (host == null) {
+      return false;
+    }
+    // whoever may edit the event, or create events in the host's calendar: an event deleted meanwhile, or moved to
+    // another calendar by its save, still leaves the calendar rule
+    if (eventId != null && eventId.matches("[1-9]\\d{0,17}") && canEditEvent(host, Long.parseLong(eventId), userName)) {
+      return true;
+    }
+    return canHostEventCall(host, userName);
+  }
+
+  /**
+   * Tells whether the agenda lets a user edit an event of a calendar of the host: the creator of the event and the
+   * attendees it lets update it may, as well as whoever may edit its calendar.
+   */
+  private boolean canEditEvent(Identity host, long eventId, String userName) {
+    if (host.getId() == null) {
+      return false;
+    }
+    Identity user = socialIdentityManager.getOrCreateUserIdentity(userName);
+    return user != null && user.getId() != null
+        && eventCalendarRights().canUpdateEvent(eventId, Long.parseLong(host.getId()), Long.parseLong(user.getId()));
   }
 
   /**
@@ -1210,6 +1245,47 @@ public class WebConferencingService implements Startable {
                                            IdentityStateException,
                                            CallConflictException,
                                            CallSettingsException {
+    return createCall(id, ownerId, ownerType, title, providerType, partIds, spaces, start, startDate, endDate, null);
+  }
+
+  /**
+   * Creates the call as {@link #createCall(String, String, String, String, String, Collection, Collection, boolean, Date, Date)}
+   * does, for a call created from an event of the agenda: the call of an event is then created by whoever the agenda
+   * lets edit that event.
+   *
+   * @param id the id
+   * @param ownerId the owner id
+   * @param ownerType the owner type
+   * @param title the title
+   * @param providerType the provider type
+   * @param partIds the participants
+   * @param spaces the spaces
+   * @param start the start flag
+   * @param startDate the start date
+   * @param endDate the end date
+   * @param eventId the id of the agenda event the call is created for, <code>null</code> when it is for none
+   * @return the call info
+   * @throws CallArgumentException as the method above
+   * @throws StorageException as the method above
+   * @throws IdentityStateException as the method above
+   * @throws CallConflictException as the method above
+   * @throws CallSettingsException as the method above
+   */
+  public CallInfo createCall(String id,
+                             String ownerId,
+                             String ownerType,
+                             String title,
+                             String providerType,
+                             Collection<String> partIds,
+                             Collection<String> spaces,
+                             boolean start,
+                             Date startDate,
+                             Date endDate,
+                             String eventId) throws CallArgumentException,
+                                           StorageException,
+                                           IdentityStateException,
+                                           CallConflictException,
+                                           CallSettingsException {
     final long opStart = System.currentTimeMillis();
     final String currentUserId = currentUserId();
 
@@ -1230,7 +1306,7 @@ public class WebConferencingService implements Startable {
                 throw new CallArgumentException("Not allowed to create a call for this space");
               }
               // An event's call is created only by whoever may change the event's web conference
-              if (isSpaceEvent && !canHostEventCall(ownerId, currentUserId)) {
+              if (isSpaceEvent && !canHostEventCall(ownerId, currentUserId, eventId)) {
                 throw new CallArgumentException("Not allowed to create a call for this event");
               }
 
@@ -1419,6 +1495,48 @@ public class WebConferencingService implements Startable {
                                              CallNotFoundException,
                                              IdentityStateException,
                                              ParticipantNotFoundException {
+    return updateCall(callId, ownerId, newOwnerType, newTitle, newProviderType, partIds, spaces, startDate, endDate, null);
+  }
+
+  /**
+   * Updates the call as {@link #updateCall(String, String, String, String, String, List, List, Date, Date)} does, for
+   * an update coming from an event of the agenda: the call is then given to an event by whoever may create its web
+   * conference, and also by whoever the agenda lets edit that event.
+   *
+   * @param callId the call id
+   * @param ownerId the owner id
+   * @param newOwnerType the owner type
+   * @param newTitle the title
+   * @param newProviderType the provider type
+   * @param partIds the participants
+   * @param spaces the spaces
+   * @param startDate the start date
+   * @param endDate the end date
+   * @param eventId the id of the agenda event the update comes from, <code>null</code> when it comes from none
+   * @return the call info
+   * @throws InvalidCallException as the method above
+   * @throws CallArgumentException as the method above
+   * @throws CallSettingsException as the method above
+   * @throws StorageException as the method above
+   * @throws CallNotFoundException as the method above
+   * @throws IdentityStateException as the method above
+   */
+  public CallInfo updateCall(String callId,
+                             String ownerId,
+                             String newOwnerType,
+                             String newTitle,
+                             String newProviderType,
+                             List<String> partIds,
+                             List<String> spaces,
+                             Date startDate,
+                             Date endDate,
+                             String eventId) throws InvalidCallException,
+                                             CallArgumentException,
+                                             CallSettingsException,
+                                             StorageException,
+                                             CallNotFoundException,
+                                             IdentityStateException,
+                                             ParticipantNotFoundException {
     if (isValidId(callId)) {
       CallInfo currentCall = getCall(callId);
       if (currentCall != null) {
@@ -1447,7 +1565,7 @@ public class WebConferencingService implements Startable {
           if (isSpace && !isInSpace(ownerId, currentUserId)) {
             throw new CallArgumentException("Not allowed to give the call to this space");
           }
-          if (isSpaceEvent && !canHostEventCall(ownerId, currentUserId)) {
+          if (isSpaceEvent && !canHostEventCall(ownerId, currentUserId, eventId)) {
             throw new CallArgumentException("Not allowed to give the call to this event");
           }
         }

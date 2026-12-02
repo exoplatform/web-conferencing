@@ -1631,7 +1631,7 @@
 		/**
 		 * Remove call in server side database.
 		 */
-		this.deleteCall = function(id, type) {
+		this.deleteCall = function(id, type, eventId) {
       if (type && typeof type === "string") {
         self.getProvider(type).then(provider => {
           if (provider.deleteCall) {
@@ -1642,7 +1642,11 @@
 
 			if (cometd) {
 				var process = $.Deferred();
-				var callProps = cometdParams({
+				var callProps = cometdParams(eventId ? {
+					command : "delete",
+					id : id,
+					eventId : eventId
+				} : {
 					command : "delete",
 					id : id
 				});
