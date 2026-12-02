@@ -56,6 +56,8 @@
     <addon.exo.ecms.version>7.3.x-maintenance-SNAPSHOT</addon.exo.ecms.version>
     <!-- documents provides the transcript chapters and speakers the recordings tool lists -->
     <addon.exo.documents.version>7.3.x-SNAPSHOT</addon.exo.documents.version>
+    <!-- agenda tells who may create the events of a user's calendar, which the call of a personal event follows -->
+    <addon.exo.agenda.version>7.3.x-maintenance-SNAPSHOT</addon.exo.agenda.version>
 
     <!-- Sonar properties -->
     <sonar.organization>exoplatform</sonar.organization>
@@ -75,6 +77,11 @@
         <groupId>org.exoplatform.documents</groupId>
         <artifactId>documents-api</artifactId>
         <version>${addon.exo.documents.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.exoplatform.agenda</groupId>
+        <artifactId>agenda-api</artifactId>
+        <version>${addon.exo.agenda.version}</version>
       </dependency>
       <!-- Video Calls extension -->
       <dependency>

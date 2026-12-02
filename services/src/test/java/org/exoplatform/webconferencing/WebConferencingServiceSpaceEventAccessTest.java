@@ -40,8 +40,9 @@ import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.webconferencing.WebConferencingService.SpaceEventInfo;
 
 /**
- * The details of an event's call are given only to the members of its host
- * space, or to the host user of a personal event.
+ * The details of an event's call are given only to a user who may change its
+ * web conference: one who may add content to its host space, or the host user
+ * of a personal event when the agenda grants nobody else.
  */
 class WebConferencingServiceSpaceEventAccessTest {
 
@@ -60,6 +61,7 @@ class WebConferencingServiceSpaceEventAccessTest {
     spaceService = mock(SpaceService.class);
     ReflectionTestUtils.setField(webConferencing, "socialIdentityManager", identityManager);
     ReflectionTestUtils.setField(webConferencing, "spaceService", spaceService);
+    ReflectionTestUtils.setField(webConferencing, "eventCalendarRights", EventCalendarRights.NONE);
     doReturn("call1").when(webConferencing).findLastSpaceEventCallId(HOST_ID);
     doReturn(new UserInfo("mary", "Mary", "Smith")).when(webConferencing).userInfo("mary");
     doReturn(new UserInfo("paul", "Paul", "Jones")).when(webConferencing).userInfo("paul");
@@ -107,7 +109,7 @@ class WebConferencingServiceSpaceEventAccessTest {
   }
 
   @Test
-  void testHostSpaceMemberGetsTheEventWithItsCallId() throws Exception {
+  void testUserWhoMayAddContentToTheHostSpaceGetsTheEventWithItsCallId() throws Exception {
     hostSpace("mary");
 
     SpaceEventInfo info = webConferencing.getSpaceEventInfo("mary", HOST_ID, new String[] { "paul" }, new String[0]);
@@ -118,7 +120,7 @@ class WebConferencingServiceSpaceEventAccessTest {
   }
 
   @Test
-  void testPersonalEventIsGivenToItsHostUserOnly() throws Exception {
+  void testPersonalEventIsGivenToItsHostUserWhenTheAgendaGrantsNobodyElse() throws Exception {
     Identity user = new Identity("organization", "mary");
     user.setId(HOST_ID);
     user.setProfile(new Profile(user));
@@ -131,18 +133,19 @@ class WebConferencingServiceSpaceEventAccessTest {
     assertTrue(info.getMembers().containsKey("paul"));
   }
 
-  private void hostSpace(String... members) {
+  private void hostSpace(String... redactors) {
     Identity spaceIdentity = new Identity("space", "sales_team");
     spaceIdentity.setId(HOST_ID);
     Space space = new Space();
     space.setPrettyName("sales_team");
     space.setUrl("sales_team");
     space.setGroupId("/spaces/sales_team");
-    space.setMembers(members);
+    space.setMembers(redactors);
     when(identityManager.getIdentity(HOST_ID)).thenReturn(spaceIdentity);
     when(spaceService.getSpaceByPrettyName("sales_team")).thenReturn(space);
-    for (String member : members) {
-      when(spaceService.isMember(space, member)).thenReturn(true);
+    for (String redactor : redactors) {
+      when(spaceService.isMember(space, redactor)).thenReturn(true);
+      when(spaceService.canRedactOnSpace(space, redactor)).thenReturn(true);
     }
   }
 }

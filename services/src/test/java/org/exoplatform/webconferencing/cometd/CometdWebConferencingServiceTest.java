@@ -18,32 +18,50 @@
  */
 package org.exoplatform.webconferencing.cometd;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 
 import org.cometd.annotation.server.RemoteCall;
+import org.cometd.bayeux.server.ServerChannel;
+import org.cometd.bayeux.server.ServerMessage;
 import org.cometd.bayeux.server.ServerSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mortbay.cometd.continuation.EXoContinuationBayeux;
 
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.organization.OrganizationService;
+import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityRegistry;
+import org.exoplatform.webconferencing.CallInfo;
+import org.exoplatform.webconferencing.GroupInfo;
+import org.exoplatform.webconferencing.IdentityInfo;
+import org.exoplatform.webconferencing.UserInfo;
 import org.exoplatform.webconferencing.WebConferencingService;
 import org.exoplatform.webconferencing.client.ErrorInfo;
 import org.exoplatform.webconferencing.support.CallLog;
@@ -60,9 +78,17 @@ public class CometdWebConferencingServiceTest {
 
   private static final String          SESSION_ID   = "session-john";
 
+  private static final String          CALL_ID      = "call-1";
+
+  private static final String          CALL_CHANNEL = CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME + "/" + CALL_ID;
+
   private static final String          UNAUTHORIZED = ErrorInfo.clientError("Unauthorized user").asJSON();
 
   private EXoContinuationBayeux        exoBayeux;
+
+  private WebConferencingService       webConferencing;
+
+  private ServerSession                session;
 
   private CallLogService               callLogs;
 
@@ -72,9 +98,16 @@ public class CometdWebConferencingServiceTest {
 
   private CometdWebConferencingService cometdService;
 
+  private final List<Runnable>         leavesAfterGrace = new ArrayList<>();
+
   @BeforeEach
-  public void setUp() {
+  public void setUp() throws Exception {
     exoBayeux = mock(EXoContinuationBayeux.class);
+    webConferencing = mock(WebConferencingService.class);
+    // The service's own rule decides, on what the test stubs of the admission
+    when(webConferencing.isOnCall(any(), anyString())).thenCallRealMethod();
+    when(webConferencing.canChangeCall(any(), anyString())).thenReturn(true);
+    session = mock(ServerSession.class);
     when(exoBayeux.isSubscribed(SESSION_USER, SESSION_ID)).thenReturn(true);
     callLogs = mock(CallLogService.class);
     callLog = mock(CallLog.class);
@@ -88,13 +121,18 @@ public class CometdWebConferencingServiceTest {
       exoContainer.when(() -> ExoContainer.hasProfile("cluster")).thenReturn(false);
       cometdService = new CometdWebConferencingService(mock(IdentityRegistry.class),
                                                        mock(OrganizationService.class),
-                                                       mock(WebConferencingService.class),
+                                                       webConferencing,
                                                        exoBayeux,
                                                        mock(CacheService.class),
                                                        callLogs) {
         @Override
         protected ExecutorService createThreadExecutor(String threadNamePrefix, int maxFactor, int queueFactor) {
           return mock(ExecutorService.class);
+        }
+
+        @Override
+        protected void afterLeaveGrace(Runnable task) {
+          leavesAfterGrace.add(task);
         }
       };
     }
@@ -105,7 +143,7 @@ public class CometdWebConferencingServiceTest {
     cometdService.service.rcCalls(caller, callArguments(SESSION_USER));
 
     verify(cometdService.callHandlers).submit(any(Runnable.class));
-    verify(caller, never()).failure(nullable(Object.class));
+    verify(caller, never()).failure(UNAUTHORIZED);
   }
 
   @Test
@@ -122,7 +160,7 @@ public class CometdWebConferencingServiceTest {
 
     verify(callLog).info(contains(SESSION_USER + "-client-1 call started"), nullable(LocalDateTime.class));
     verify(caller).result(CometdWebConferencingService.LOG_OK);
-    verify(caller, never()).failure(nullable(Object.class));
+    verify(caller, never()).failure(UNAUTHORIZED);
   }
 
   @Test
@@ -134,12 +172,412 @@ public class CometdWebConferencingServiceTest {
     verify(callLogs, never()).getLog();
   }
 
+  @Test
+  public void testStopOfACallByAUserWhoIsNotOnItIsRefusedAndTheCallIsUnchanged() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "stopped"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).stopCall(anyString(), anyBoolean());
+  }
+
+  @Test
+  public void testStartOfACallByAUserWhoIsNotOnItIsRefused() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "started"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).startCall(anyString(), anyString());
+  }
+
+  @Test
+  public void testDeleteOfACallByAUserWhoIsNotOnItIsRefusedAndTheCallIsUnchanged() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    runCallCommand(SESSION_USER, "delete", Map.of());
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).stopCall(anyString(), anyBoolean());
+  }
+
+  @Test
+  public void testAddGuestToACallByAUserWhoIsNotOnItIsRefused() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    runCallCommand(SESSION_USER, "add_guest", Map.of("guestId", "guest-1"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).addGuest(anyString(), anyString());
+  }
+
+  @Test
+  public void testUpdateOfTheInvitesOfACallByAUserWhoIsNotOnItIsRefused() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    runCallCommand(SESSION_USER, "update_invites", Map.of("invites", new ArrayList<>()));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).updateInvites(anyString(), any());
+  }
+
+  @Test
+  public void testUpdateOfACallByAUserWhoIsNotOnItIsRefused() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    runCallCommand(SESSION_USER, "update", Map.of("participants", new ArrayList<>(List.of("john"))));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).updateParticipants(anyString(), any());
+  }
+
+  @Test
+  public void testReadOfACallByAUserWhoIsNotOnItIsRefused() throws Exception {
+    CallInfo call = callOf(spaceWithMembers("mary"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "get", Map.of());
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(caller, never()).result(nullable(Object.class));
+  }
+
+  @Test
+  public void testGuestWithTheInvitationOfACallAddsThemselvesToIt() throws Exception {
+    CallInfo call = callOf(spaceWithMembers("mary"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.checkInvite(CALL_ID, "invite-1", SESSION_USER)).thenReturn(true);
+    when(webConferencing.addGuest(CALL_ID, SESSION_USER)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "add_guest", Map.of("guestId", SESSION_USER, "inviteId", "invite-1"));
+
+    verify(webConferencing).addGuest(CALL_ID, SESSION_USER);
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testGuestWithTheInvitationOfACallCannotAddSomeoneElse() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+    when(webConferencing.checkInvite(CALL_ID, "invite-1", SESSION_USER)).thenReturn(true);
+
+    runCallCommand(SESSION_USER, "add_guest", Map.of("guestId", "guest-1", "inviteId", "invite-1"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).addGuest(anyString(), anyString());
+  }
+
+  @Test
+  public void testOwnerOfACallDeletesIt() throws Exception {
+    CallInfo call = callOf(new UserInfo(SESSION_USER, "John", "Smith"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.stopCall(CALL_ID, true)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "delete", Map.of());
+
+    verify(webConferencing).stopCall(CALL_ID, true);
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testParticipantOfACallStopsIt() throws Exception {
+    CallInfo call = callOf(new UserInfo(OTHER_USER, "Mary", "Smith"));
+    call.addParticipant(new UserInfo(SESSION_USER, "John", "Smith"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.stopCall(CALL_ID, false)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "stopped"));
+
+    verify(webConferencing).stopCall(CALL_ID, false);
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testMemberOfTheSpaceOfACallDeletesIt() throws Exception {
+    CallInfo call = callOf(spaceWithMembers(SESSION_USER));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.stopCall(CALL_ID, true)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "delete", Map.of());
+
+    verify(webConferencing).stopCall(CALL_ID, true);
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testAttendeeOfAnEventCallWhoMayNotChangeItIsRefusedItsDeletion() throws Exception {
+    attendeeOfAnEventCallWhoMayNotChangeIt();
+
+    runCallCommand(SESSION_USER, "delete", Map.of());
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).stopCall(anyString(), anyBoolean());
+  }
+
+  @Test
+  public void testAttendeeOfAnEventCallWhoMayNotChangeItIsRefusedTheUpdateOfItsInvites() throws Exception {
+    attendeeOfAnEventCallWhoMayNotChangeIt();
+
+    runCallCommand(SESSION_USER, "update_invites", Map.of("invites", new ArrayList<>()));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).updateInvites(anyString(), any());
+  }
+
+  @Test
+  public void testAttendeeOfAnEventCallWhoMayNotChangeItIsRefusedTheUpdateOfItsParticipants() throws Exception {
+    attendeeOfAnEventCallWhoMayNotChangeIt();
+
+    runCallCommand(SESSION_USER, "update", Map.of("participants", new ArrayList<>(List.of("john"))));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).updateParticipants(anyString(), any());
+  }
+
+  @Test
+  public void testAttendeeOfAnEventCallWhoMayNotChangeItStillStopsItsCallState() throws Exception {
+    CallInfo call = callOf(new TestEvent(SESSION_USER));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.canChangeCall(call, SESSION_USER)).thenReturn(false);
+    when(webConferencing.stopCall(CALL_ID, false)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "stopped"));
+
+    verify(webConferencing).stopCall(CALL_ID, false);
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testUserWhoMayChangeAnEventCallDeletesIt() throws Exception {
+    CallInfo call = callOf(new TestEvent(SESSION_USER));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.stopCall(CALL_ID, true)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "delete", Map.of());
+
+    verify(webConferencing).canChangeCall(call, SESSION_USER);
+    verify(webConferencing).stopCall(CALL_ID, true);
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testLeaveOfACallIsNotRefusedToAUserWhoIsNotOnIt() throws Exception {
+    CallInfo call = callOf(spaceWithMembers("mary"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.leaveCall(CALL_ID, SESSION_USER, "client-1")).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "leaved"));
+
+    verify(webConferencing).leaveCall(CALL_ID, SESSION_USER, "client-1");
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testHostOrSuperManagerAdmittedByTheServiceReadsTheCall() throws Exception {
+    CallInfo call = callOf(spaceWithMembers("mary"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.isAdmittedOnCall(call, SESSION_USER)).thenReturn(true);
+
+    runCallCommand(SESSION_USER, "get", Map.of());
+
+    verify(webConferencing).isAdmittedOnCall(call, SESSION_USER);
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testReadOfACallByAUserOnItReadsTheCallOnce() throws Exception {
+    CallInfo call = callOf(spaceWithMembers(SESSION_USER));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "get", Map.of());
+
+    verify(webConferencing, times(1)).getCall(CALL_ID);
+    verify(caller).result(any());
+  }
+
+  @Test
+  public void testUserNotOnACallIsRefusedItsChannel() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    ServerChannel channel = subscribeToCallChannel(CALL_CHANNEL, SESSION_USER);
+
+    verify(channel).unsubscribe(session);
+    verify(session).deliver(any(), eq(CALL_CHANNEL), eq(ErrorInfo.accessError("Unauthorized user").asJSON()), any());
+    assertNull(cometdService.service.getCallChannelContext(CALL_CHANNEL));
+  }
+
+  @Test
+  public void testUserOnACallKeepsItsChannel() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+
+    ServerChannel channel = subscribeToCallChannel(CALL_CHANNEL, SESSION_USER);
+
+    verify(channel, never()).unsubscribe(session);
+    assertNotNull(cometdService.service.getCallChannelContext(CALL_CHANNEL));
+  }
+
+  @Test
+  public void testUserAdmittedByTheServiceKeepsTheChannelOfACall() throws Exception {
+    CallInfo call = callOf(spaceWithMembers("mary"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.isAdmittedOnCall(call, SESSION_USER)).thenReturn(true);
+
+    ServerChannel channel = subscribeToCallChannel(CALL_CHANNEL, SESSION_USER);
+
+    verify(channel, never()).unsubscribe(session);
+    assertNotNull(cometdService.service.getCallChannelContext(CALL_CHANNEL));
+  }
+
+  @Test
+  public void testUserOnACallWhoUnsubscribedDuringTheCheckLeavesItAfterTheGrace() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+
+    subscribeToCallChannel(CALL_CHANNEL, SESSION_USER, false);
+
+    assertEquals(1, leavesAfterGrace.size());
+    leavesAfterGrace.get(0).run();
+    ArgumentCaptor<Runnable> submitted = ArgumentCaptor.forClass(Runnable.class);
+    verify(cometdService.callHandlers, times(2)).submit(submitted.capture());
+    ((CometdWebConferencingService.CallService.ContainerCommand) submitted.getValue()).execute(mock(ExoContainer.class));
+    verify(webConferencing).leaveCallFromClient(CALL_ID, SESSION_USER, "client-1");
+  }
+
+  @Test
+  public void testUserOnACallStillSubscribedAfterTheCheckDoesNotLeaveIt() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+
+    subscribeToCallChannel(CALL_CHANNEL, SESSION_USER);
+
+    assertTrue(leavesAfterGrace.isEmpty());
+  }
+
+  @Test
+  public void testChannelOfACallThatDoesNotExistIsRefused() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(null);
+
+    ServerChannel channel = subscribeToCallChannel(CALL_CHANNEL, SESSION_USER);
+
+    verify(channel).unsubscribe(session);
+    assertNull(cometdService.service.getCallChannelContext(CALL_CHANNEL));
+  }
+
+  @Test
+  public void testChannelOfAllCallsIsRefused() throws Exception {
+    ServerChannel channel = subscribeToCallChannel(CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME_ALL,
+                                                   SESSION_USER);
+
+    verify(channel).unsubscribe(session);
+    verify(cometdService.callHandlers, never()).submit(any(Runnable.class));
+  }
+
+  @Test
+  public void testChannelOfACallIsRefusedToAUserNotOfTheSession() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    ServerChannel channel = subscribeToCallChannel(CALL_CHANNEL, "mary");
+
+    verify(channel).unsubscribe(session);
+    verify(cometdService.callHandlers, never()).submit(any(Runnable.class));
+  }
+
+  private ServerChannel subscribeToCallChannel(String channelId, String userId) {
+    return subscribeToCallChannel(channelId, userId, true);
+  }
+
+  private ServerChannel subscribeToCallChannel(String channelId, String userId, boolean subscribedAfterTheCheck) {
+    ServerChannel channel = mock(ServerChannel.class);
+    when(channel.getId()).thenReturn(channelId);
+    when(channel.getSubscribers()).thenReturn(subscribedAfterTheCheck ? Set.of(session) : Set.of());
+    when(session.getId()).thenReturn(SESSION_ID);
+    ServerMessage message = mock(ServerMessage.class);
+    when(message.get("exoId")).thenReturn(userId);
+    when(message.get("exoClientId")).thenReturn("client-1");
+    when(message.get("exoContainerName")).thenReturn("portal");
+    cometdService.service.new ClientChannelListener().channelAdded(channel);
+    ArgumentCaptor<ServerChannel.ServerChannelListener> listener = ArgumentCaptor.forClass(ServerChannel.ServerChannelListener.class);
+    verify(channel).addListener(listener.capture());
+    ((ServerChannel.SubscriptionListener) listener.getValue()).subscribed(session, channel, message);
+    ArgumentCaptor<Runnable> submitted = ArgumentCaptor.forClass(Runnable.class);
+    try {
+      verify(cometdService.callHandlers).submit(submitted.capture());
+    } catch (AssertionError e) {
+      return channel; // refused before the check of the call
+    }
+    ExoContainer container = mock(ExoContainer.class);
+    when(container.getComponentInstanceOfType(WebConferencingService.class)).thenReturn(webConferencing);
+    ((CometdWebConferencingService.CallService.ContainerCommand) submitted.getValue()).execute(container);
+    return channel;
+  }
+
+  private void runCallCommand(String userId, String command, Map<String, Object> extra) {
+    when(exoBayeux.isSubscribed(userId, SESSION_ID)).thenReturn(true);
+    Map<String, Object> arguments = callArguments(userId);
+    arguments.remove("state");
+    arguments.put("command", command);
+    arguments.putAll(extra);
+    cometdService.service.rcCalls(caller, arguments);
+    ArgumentCaptor<Runnable> submitted = ArgumentCaptor.forClass(Runnable.class);
+    verify(cometdService.callHandlers).submit(submitted.capture());
+    ExoContainer container = mock(ExoContainer.class);
+    IdentityRegistry registry = mock(IdentityRegistry.class);
+    when(registry.getIdentity(userId)).thenReturn(mock(Identity.class));
+    when(container.getComponentInstanceOfType(IdentityRegistry.class)).thenReturn(registry);
+    when(container.getComponentInstanceOfType(WebConferencingService.class)).thenReturn(webConferencing);
+    ((CometdWebConferencingService.CallService.ContainerCommand) submitted.getValue()).execute(container);
+  }
+
+  private CallInfo callOf(IdentityInfo owner) {
+    return new CallInfo(CALL_ID, "Call", owner, "jitsi");
+  }
+
+  private GroupInfo spaceWithMembers(String... userIds) {
+    return new TestSpace(userIds);
+  }
+
+  /** A space owner the JSON generator can read, as it reads a call answered to the client. */
+  public static class TestSpace extends GroupInfo {
+
+    public TestSpace(String... userIds) {
+      super("space1", "Space 1");
+      for (String userId : userIds) {
+        addMember(new UserInfo(userId, userId, userId));
+      }
+    }
+
+    @Override
+    public String getType() {
+      return WebConferencingService.OWNER_TYPE_SPACE;
+    }
+  }
+
+  private void attendeeOfAnEventCallWhoMayNotChangeIt() throws Exception {
+    CallInfo call = callOf(new TestEvent(SESSION_USER));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.canChangeCall(call, SESSION_USER)).thenReturn(false);
+  }
+
+  /** An event owner the JSON generator can read, as it reads a call answered to the client. */
+  public static class TestEvent extends GroupInfo {
+
+    public TestEvent(String... userIds) {
+      super("5", "Event");
+      for (String userId : userIds) {
+        addMember(new UserInfo(userId, userId, userId));
+      }
+    }
+
+    @Override
+    public String getType() {
+      return WebConferencingService.OWNER_TYPE_SPACEEVENT;
+    }
+  }
+
   private Map<String, Object> callArguments(String userId) {
     Map<String, Object> arguments = new HashMap<>();
     arguments.put("exoId", userId);
     arguments.put("exoClientId", "client-1");
     arguments.put("exoContainerName", "portal");
-    arguments.put("id", "call-1");
+    arguments.put("id", CALL_ID);
     arguments.put("command", "update");
     arguments.put("state", "joined");
     return arguments;

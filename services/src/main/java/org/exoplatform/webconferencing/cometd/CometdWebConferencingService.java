@@ -113,6 +113,7 @@ import org.exoplatform.webconferencing.UserState;
 import org.exoplatform.webconferencing.WebConferencingException;
 import org.exoplatform.webconferencing.WebConferencingService;
 import org.exoplatform.webconferencing.client.ErrorInfo;
+import org.exoplatform.webconferencing.dao.StorageException;
 import org.exoplatform.webconferencing.cometd.CometdWebConferencingService.CallService.CallChannelContext.CallClient;
 import org.exoplatform.webconferencing.support.CallLog;
 import org.exoplatform.webconferencing.support.CallLogService;
@@ -1091,6 +1092,39 @@ public class CometdWebConferencingService implements Startable {
     }
 
     /**
+     * Schedules the leave of the client of a session whose subscription to a call channel ended, once the leave grace
+     * time passed: a window reloaded meanwhile subscribes again and stays in the call.
+     *
+     * @param channelId the call channel id
+     * @param callId the call id
+     * @param context the clients of the channel when the subscription ended
+     * @param sessionId the Cometd session id
+     */
+    void leaveCallAfterGrace(String channelId, String callId, CallChannelContext context, String sessionId) {
+      afterLeaveGrace(() -> callHandlers.submit(new ContainerCommand(context.getContainerName()) {
+        /**
+         * {@inheritDoc}
+         */
+        @Override
+        void execute(ExoContainer exoContainer) {
+          try {
+            leaveCallOfEndedSubscription(channelId, callId, context, sessionId);
+          } catch (Exception e) {
+            LOG.error("Error reading call " + callId, e);
+          }
+        }
+
+        /**
+         * {@inheritDoc}
+         */
+        @Override
+        void onContainerError(String error) {
+          LOG.error("Container error: " + error + " (" + containerName + ") for the end of a subscription to " + channelId);
+        }
+      }));
+    }
+
+    /**
      * Leaves a call from the client of a session whose subscription to the call channel ended, once the leave
      * grace time passed. A window whose session expired that subscribed again meanwhile, reconnected with the same
      * client, stays in the call: with a grace time shorter than its reconnection, the default one included, it
@@ -1334,15 +1368,84 @@ public class CometdWebConferencingService implements Startable {
             }
           }
         } else if (channelId.startsWith(CALL_SUBSCRIPTION_CHANNEL_NAME)) {
-          if (exoContainerName != null) {
-            addCallClient(channelId, exoContainerName, sessionId, currentUserId, exoClientId);
-            if (LOG.isDebugEnabled()) {
-              LOG.debug("<< Added call session for " + currentUserId + ", session:" + sessionId + " (" + exoContainerName + "@"
-                  + exoClientId + "), channel:" + channelId);
+          subscribeToCall(remote, channel, currentUserId, exoClientId, exoContainerName);
+        }
+      }
+
+      /**
+       * Keeps the subscription of a session to a call channel only when its user is on the call, as the commands on
+       * a call require; otherwise the subscription is ended and the user told they are not authorized. A channel
+       * naming no single call, or a session whose user is not the one of its handshake, is refused too.
+       *
+       * @param remote the subscribing session
+       * @param channel the call channel
+       * @param currentUserId the user the client's message names
+       * @param exoClientId the client id
+       * @param exoContainerName the eXo container name
+       */
+      private void subscribeToCall(ServerSession remote,
+                                   ServerChannel channel,
+                                   String currentUserId,
+                                   String exoClientId,
+                                   String exoContainerName) {
+        final String channelId = channel.getId();
+        final String sessionId = remote.getId();
+        final String callId = channelId.length() > CALL_SUBSCRIPTION_CHANNEL_NAME.length() + 1
+            && channelId.charAt(CALL_SUBSCRIPTION_CHANNEL_NAME.length()) == '/'
+            ? channelId.substring(CALL_SUBSCRIPTION_CHANNEL_NAME.length() + 1)
+            : null;
+        if (!isSessionUser(currentUserId, remote) || !isValidId(exoContainerName) || !isValidId(callId)
+            || callId.indexOf('*') >= 0 || callId.indexOf('/') >= 0) {
+          refuseCallSubscription(remote, channel, currentUserId);
+          return;
+        }
+        callHandlers.submit(new ContainerCommand(exoContainerName) {
+          /**
+           * {@inheritDoc}
+           */
+          @Override
+          void execute(ExoContainer exoContainer) {
+            WebConferencingService service = exoContainer.getComponentInstanceOfType(WebConferencingService.class);
+            if (isCallSubscriptionAllowed(service, callId, currentUserId)) {
+              addCallClient(channelId, exoContainerName, sessionId, currentUserId, exoClientId);
+              if (LOG.isDebugEnabled()) {
+                LOG.debug("<< Added call session for " + currentUserId + ", session:" + sessionId + " (" + exoContainerName + "@"
+                    + exoClientId + "), channel:" + channelId);
+              }
+              CallChannelContext context = getCallChannelContext(channelId);
+              if (context != null && !channel.getSubscribers().contains(remote)) {
+                // The session unsubscribed while it was checked: it leaves as an ended subscription does
+                leaveCallAfterGrace(channelId, callId, context, sessionId);
+              }
+            } else {
+              refuseCallSubscription(remote, channel, currentUserId);
             }
-          } else {
-            LOG.warn("eXo container not defined for " + currentUserId + ", client:" + sessionId + ", channel:" + channelId);
           }
+
+          /**
+           * {@inheritDoc}
+           */
+          @Override
+          void onContainerError(String error) {
+            LOG.warn("Container error: " + error + " (" + containerName + ") for subscription to " + channelId);
+            refuseCallSubscription(remote, channel, currentUserId);
+          }
+        });
+      }
+
+      /**
+       * Ends the subscription of a session to a call channel and tells its user they are not authorized.
+       *
+       * @param remote the subscribing session
+       * @param channel the call channel
+       * @param currentUserId the user the client's message names
+       */
+      private void refuseCallSubscription(ServerSession remote, ServerChannel channel, String currentUserId) {
+        final String channelId = channel.getId();
+        LOG.warn("Subscribing to the call not possible for user " + currentUserId + ", channel:" + channelId);
+        remote.deliver(serverSession, channelId, ErrorInfo.accessError("Unauthorized user").asJSON(), Promise.noop());
+        if (!channel.unsubscribe(remote)) {
+          LOG.warn("Unable to unsubscribe user " + currentUserId + " from channel " + channelId);
         }
       }
 
@@ -1381,28 +1484,7 @@ public class CometdWebConferencingService implements Startable {
           String callId = channelId.substring(CALL_SUBSCRIPTION_CHANNEL_NAME.length() + 1);
           CallChannelContext context = callChannelContext.get(channelId);
           if (context != null) {
-            // The window leaves once the leave grace time passed: reloaded, it joins again meanwhile
-            afterLeaveGrace(() -> callHandlers.submit(new ContainerCommand(context.getContainerName()) {
-              /**
-               * {@inheritDoc}
-               */
-              @Override
-              void execute(ExoContainer exoContainer) {
-                try {
-                  leaveCallOfEndedSubscription(channelId, callId, context, sessionId);
-                } catch (Exception e) {
-                  LOG.error("Error reading call " + callId, e);
-                }
-              }
-
-              /**
-               * {@inheritDoc}
-               */
-              @Override
-              void onContainerError(String error) {
-                LOG.error("Container error: " + error + " (" + containerName + ") for channel removal " + channelId);
-              }
-            }));
+            leaveCallAfterGrace(channelId, callId, context, sessionId);
           } else {
             if (LOG.isDebugEnabled()) {
               LOG.debug("<<< Call context not found for " + callId);
@@ -1899,9 +1981,16 @@ public class CometdWebConferencingService implements Startable {
                   if (isValidId(id)) {
                     String command = asString(arguments.get("command"));
                     if (isValidArg(command)) {
-                      if (COMMAND_GET.equals(command)) {
+                      CallInfo[] checkedCall = new CallInfo[1];
+                      if (!isCallCommandAllowed(webConferencing, command, arguments, id, currentUserId, checkedCall)) {
+                        if (LOG.isDebugEnabled()) {
+                          LOG.debug("Refused call command " + command + " of '" + currentUserId + "' on '" + id + "': not allowed on the call");
+                        }
+                        caller.failure(ErrorInfo.clientError("Unauthorized user").asJSON());
+                      } else if (COMMAND_GET.equals(command)) {
                         try {
-                          CallInfo call = webConferencing.getCall(id);
+                          // the call the right check has just read
+                          CallInfo call = checkedCall[0] != null ? checkedCall[0] : webConferencing.getCall(id);
                           if (call != null) {
                             caller.result(asJSON(call));
                           } else {
@@ -2492,6 +2581,107 @@ public class CometdWebConferencingService implements Startable {
    */
   public String getUserToken(String userId) {
     return exoBayeux.getUserToken(userId);
+  }
+
+  /**
+   * Tells whether a call command may run for the user of the session. A command that acts on an existing call runs
+   * only for the call's owner, one of its participants (the members of a space, of a chat room or of a space event are
+   * participants of its call) or, for adding a guest, the holder of the call's invitation who adds themselves. A
+   * command that changes the call of an event runs only for whoever may change the event's web conference. The
+   * commands that do not need a right on the call, the leave and the decline of the user, and the commands of calls
+   * that do not exist, are not refused here.
+   *
+   * @param service the web conferencing service
+   * @param command the command
+   * @param arguments the arguments of the command
+   * @param callId the call id
+   * @param userId the user of the session
+   * @param checkedCall receives, as its first element, the call read for the check when the user is on it, so that a
+   *          command answering with the call does not read it again
+   * @return <code>true</code> if the command may run, <code>false</code> if it is refused
+   */
+  protected boolean isCallCommandAllowed(WebConferencingService service,
+                                         String command,
+                                         Map<String, Object> arguments,
+                                         String callId,
+                                         String userId,
+                                         CallInfo[] checkedCall) {
+    if (!isCallRightRequired(command, arguments)) {
+      return true;
+    }
+    try {
+      CallInfo call = service.getCall(callId);
+      if (call == null) {
+        return true;
+      }
+      if (service.isOnCall(call, userId)) {
+        if (isCallChange(command, arguments) && !service.canChangeCall(call, userId)) {
+          return false;
+        }
+        checkedCall[0] = call;
+        return true;
+      }
+      if (COMMAND_ADD_GUEST.equals(command)) {
+        String inviteId = asString(arguments.get("inviteId"));
+        return inviteId != null && userId.equals(asString(arguments.get("guestId"))) && service.checkInvite(callId, inviteId, userId);
+      }
+      return false;
+    } catch (Throwable e) {
+      LOG.error("Error checking the right of '" + userId + "' on call '" + callId + "'", e);
+      return false;
+    }
+  }
+
+  /**
+   * Tells whether a command changes the call it names: an update of its information or participants, its deletion or
+   * a change of its invitations.
+   *
+   * @param command the command
+   * @param arguments the arguments of the command
+   * @return <code>true</code> if the command changes the call
+   */
+  private boolean isCallChange(String command, Map<String, Object> arguments) {
+    return COMMAND_DELETE.equals(command) || COMMAND_UPDATE_INVITES.equals(command)
+        || (COMMAND_UPDATE.equals(command) && (arguments.get("info") != null || arguments.get("participants") != null));
+  }
+
+  /**
+   * Tells whether a command needs a right on the call it names.
+   *
+   * @param command the command
+   * @param arguments the arguments of the command
+   * @return <code>true</code> if the command needs a right on the call
+   */
+  private boolean isCallRightRequired(String command, Map<String, Object> arguments) {
+    if (COMMAND_GET.equals(command) || COMMAND_DELETE.equals(command) || COMMAND_ADD_GUEST.equals(command)
+        || COMMAND_UPDATE_INVITES.equals(command)) {
+      return true;
+    }
+    if (COMMAND_UPDATE.equals(command)) {
+      String state = asString(arguments.get("state"));
+      return arguments.get("info") != null || arguments.get("participants") != null
+          || !(UserState.LEAVED.equals(state) || UserState.DECLINED.equals(state));
+    }
+    return false;
+  }
+
+  /**
+   * Tells whether the user of a session may subscribe to a call's channel: only the users on the call, like the
+   * commands on it. A call that does not exist or cannot be read admits nobody.
+   *
+   * @param service the web conferencing service
+   * @param callId the call id
+   * @param userId the user of the session
+   * @return <code>true</code> if the subscription may stay
+   */
+  protected boolean isCallSubscriptionAllowed(WebConferencingService service, String callId, String userId) {
+    try {
+      CallInfo call = service.getCall(callId);
+      return call != null && service.isOnCall(call, userId);
+    } catch (Throwable e) {
+      LOG.error("Error checking the right of '" + userId + "' on call '" + callId + "'", e);
+      return false;
+    }
   }
 
   /**

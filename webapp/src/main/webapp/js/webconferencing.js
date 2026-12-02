@@ -1504,15 +1504,16 @@
     };
 
     /**
-     * Add guest to call.
+     * Add guest to call. The invitation id of the call (optional) lets a guest who is not on the call add themselves.
      */
-    this.addGuest = function(id, guestId) {
+    this.addGuest = function(id, guestId, inviteId) {
       if (cometd) {
         var process = $.Deferred();
         var callProps = cometdParams({
           command : "add_guest",
           id : id,
-          guestId : guestId
+          guestId : guestId,
+          inviteId : inviteId
         });
         cometd.remoteCall("/webconferencing/calls", callProps, function(response) {
           var result = tryParseJson(response);
