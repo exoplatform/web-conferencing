@@ -18,9 +18,13 @@
  */
 package org.exoplatform.webconferencing;
 
+import java.util.List;
+
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.model.Event;
+import org.exoplatform.agenda.model.EventConference;
 import org.exoplatform.agenda.service.AgendaCalendarService;
+import org.exoplatform.agenda.service.AgendaEventConferenceService;
 import org.exoplatform.agenda.service.AgendaEventService;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.services.log.ExoLogger;
@@ -37,19 +41,18 @@ final class AgendaEventCalendarRights implements EventCalendarRights {
 
   private final AgendaCalendarService calendarService;
 
-  private final AgendaEventService    eventService;
+  private final AgendaEventService           eventService;
 
-  AgendaEventCalendarRights(AgendaCalendarService calendarService, AgendaEventService eventService) {
+  private final AgendaEventConferenceService conferenceService;
+
+  AgendaEventCalendarRights(AgendaCalendarService calendarService,
+                            AgendaEventService eventService,
+                            AgendaEventConferenceService conferenceService) {
     this.calendarService = calendarService;
     this.eventService = eventService;
+    this.conferenceService = conferenceService;
   }
 
-  /**
-   * Gets the rights the agenda of a container grants.
-   *
-   * @param container the container holding the agenda services
-   * @return the agenda's rights, or {@link EventCalendarRights#NONE} if the container has no agenda services
-   */
   /**
    * {@inheritDoc} The event is the agenda's, read without the user's time zone; an event of a deleted calendar, or of
    * a calendar of another owner, gives no right. A failure of the agenda is read as no right.
@@ -68,12 +71,6 @@ final class AgendaEventCalendarRights implements EventCalendarRights {
       LOG.warn("Cannot tell whether user identity {} may edit event {}", userIdentityId, eventId, e);
       return false;
     }
-  }
-
-  static EventCalendarRights of(ExoContainer container) {
-    AgendaCalendarService calendars = container.getComponentInstanceOfType(AgendaCalendarService.class);
-    AgendaEventService events = container.getComponentInstanceOfType(AgendaEventService.class);
-    return calendars == null || events == null ? NONE : new AgendaEventCalendarRights(calendars, events);
   }
 
   /**
@@ -97,5 +94,43 @@ final class AgendaEventCalendarRights implements EventCalendarRights {
                e);
       return false;
     }
+  }
+
+  /**
+   * {@inheritDoc} A failure of the agenda is read as not holding it.
+   */
+  @Override
+  public boolean holdsCall(long eventId, String callId) {
+    try {
+      List<EventConference> conferences = conferenceService.getEventConferences(eventId);
+      return conferences != null && conferences.stream().anyMatch(conference -> linksTo(conference.getUrl(), callId));
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot tell whether event {} holds call {}", eventId, callId, e);
+      return false;
+    }
+  }
+
+  /**
+   * Tells whether a link is the one of a call: its path, before its query or fragment, ends with the call's id.
+   */
+  static boolean linksTo(String url, String callId) {
+    if (url == null || callId == null || callId.isEmpty()) {
+      return false;
+    }
+    return url.split("[?#]", 2)[0].endsWith("/" + callId);
+  }
+
+  /**
+   * Gets the rights the agenda of a container grants.
+   *
+   * @param container the container holding the agenda services
+   * @return the agenda's rights, or {@link EventCalendarRights#NONE} if the container has no agenda services
+   */
+  static EventCalendarRights of(ExoContainer container) {
+    AgendaCalendarService calendars = container.getComponentInstanceOfType(AgendaCalendarService.class);
+    AgendaEventService events = container.getComponentInstanceOfType(AgendaEventService.class);
+    AgendaEventConferenceService conferences = container.getComponentInstanceOfType(AgendaEventConferenceService.class);
+    return calendars == null || events == null || conferences == null ? NONE
+                                                                      : new AgendaEventCalendarRights(calendars, events, conferences);
   }
 }

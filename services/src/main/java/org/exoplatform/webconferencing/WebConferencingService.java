@@ -978,7 +978,8 @@ public class WebConferencingService implements Startable {
   /**
    * Tells whether a user on a call may change it, as {@link #canChangeCall(CallInfo, String)} does, for a change
    * coming from an event of the agenda: the call of an event is then changed by whoever may change the event's web
-   * conference, and also by whoever the agenda lets edit that event, an event of the call's host.
+   * conference, and also by whoever the agenda lets edit that event, an event of the call's host one of whose web
+   * conferences links to the call.
    *
    * @param call the call
    * @param userId the user id, may be <code>null</code>
@@ -988,7 +989,7 @@ public class WebConferencingService implements Startable {
   public boolean canChangeCall(CallInfo call, String userId, String eventId) {
     IdentityInfo owner = call.getOwner();
     if (owner != null && OWNER_TYPE_SPACEEVENT.equals(owner.getType())) {
-      return canHostEventCall(owner.getId(), userId, eventId);
+      return canHostEventCall(owner.getId(), userId, eventId, call.getId());
     }
     return true;
   }
@@ -998,9 +999,27 @@ public class WebConferencingService implements Startable {
    *
    * @param hostIdentityId the id of the identity hosting the event
    * @param userName the user name, may be <code>null</code>
+   * @param eventId the id of the agenda event the change comes from, <code>null</code> when it comes from none; an id
+   *          that is <code>0</code> (a date of a series not saved on its own) or not a number is not looked up
    * @return <code>true</code> if the host exists and the user may create or change the event's web conference
    */
   private boolean canHostEventCall(String hostIdentityId, String userName, String eventId) {
+    return canHostEventCall(hostIdentityId, userName, eventId, null);
+  }
+
+  /**
+   * Tells whether a user may change the web conference of an event hosted by an identity, as
+   * {@link #canHostEventCall(String, String, String)} does, for an existing call: the event the change comes from
+   * gives its right only when one of its web conferences links to that call.
+   *
+   * @param hostIdentityId the id of the identity hosting the event
+   * @param userName the user name, may be <code>null</code>
+   * @param eventId the id of the agenda event the change comes from, <code>null</code> when it comes from none
+   * @param callId the id of the call changed, <code>null</code> for a call no web conference of the event links to
+   *          yet: a call the event creates, or an existing call given to the event's host
+   * @return <code>true</code> if the host exists and the user may change the event's web conference
+   */
+  private boolean canHostEventCall(String hostIdentityId, String userName, String eventId, String callId) {
     if (userName == null) {
       return false;
     }
@@ -1010,7 +1029,8 @@ public class WebConferencingService implements Startable {
     }
     // whoever may edit the event, or create events in the host's calendar: an event deleted meanwhile, or moved to
     // another calendar by its save, still leaves the calendar rule
-    if (eventId != null && eventId.matches("[1-9]\\d{0,17}") && canEditEvent(host, Long.parseLong(eventId), userName)) {
+    if (eventId != null && eventId.matches("[1-9]\\d{0,17}") && canEditEvent(host, Long.parseLong(eventId), userName)
+        && (callId == null || eventCalendarRights().holdsCall(Long.parseLong(eventId), callId))) {
       return true;
     }
     return canHostEventCall(host, userName);
@@ -1558,10 +1578,20 @@ public class WebConferencingService implements Startable {
           title = currentCall.getTitle();
         }
   
-        // An update gives the call another owner only for whom the creation of that owner's call is allowed
+        // An update gives the call another owner of the same kind, and only for whom the creation of that owner's call
+        // is allowed: a one-to-one call to the user only, never another chat room's call
         if (isValidId(ownerId)
             && (!ownerId.equals(currentCall.getOwner().getId()) || !ownerType.equals(currentCall.getOwner().getType()))) {
           String currentUserId = currentUserId();
+          if (!ownerType.equals(currentCall.getOwner().getType())) {
+            throw new CallArgumentException("Not allowed to change the kind of the call owner");
+          }
+          if (isUser && !ownerId.equals(currentUserId)) {
+            throw new CallArgumentException("Not allowed to give the call to this user");
+          }
+          if (isRoom) {
+            throw new CallArgumentException("Not allowed to give the call to another chat room");
+          }
           if (isSpace && !isInSpace(ownerId, currentUserId)) {
             throw new CallArgumentException("Not allowed to give the call to this space");
           }
@@ -5182,9 +5212,10 @@ public class WebConferencingService implements Startable {
 
   /**
    * Tells whether a user may replace the stored call of an ID: there is none, it is in an erroneous state (a record
-   * with a wrong owner or settings, which the creation removes), or the user is on it. A call that the store fails to
-   * read is replaced only when the caller says so: the creation of a call of the same ID reads it again and removes
-   * nothing it cannot read, while the replacement of a group's previous call removes it.
+   * with a wrong owner or settings, which the creation removes), or the user is on it as a member, as
+   * {@link #isOnCallAsMember(CallInfo, String)} tells: a guest of the call does not replace it. A call that the
+   * store fails to read is replaced only when the caller says so: the creation of a call of the same ID reads it
+   * again and removes nothing it cannot read, while the replacement of a group's previous call removes it.
    *
    * @param callId the call id
    * @param userId the user creating a call of this id, <code>null</code> when no user is known
@@ -5205,7 +5236,7 @@ public class WebConferencingService implements Startable {
     } catch (IdentityStateException e) {
       throw new StorageException("Error reading call " + callId, e);
     }
-    return existing == null || (userId != null && isOnCall(existing, userId));
+    return existing == null || (userId != null && isOnCallAsMember(existing, userId));
   }
 
   /**
@@ -5230,16 +5261,35 @@ public class WebConferencingService implements Startable {
    * @return <code>true</code> if the user is the owner, a member of the owner or a participant
    */
   public static boolean isOwnerOrParticipant(CallInfo call, String userId) {
+    return isOwnerOrMember(call, userId) || call.getParticipants().stream().anyMatch(p -> userId.equals(p.getId()));
+  }
+
+  /**
+   * Tells whether a user is on a call as more than a guest: as {@link #isOnCall(CallInfo, String)} tells, but not only
+   * as a guest the call's invitation added. A guest joins and leaves the call; it does not stop, delete or change it,
+   * nor add someone else to it.
+   *
+   * @param call the call
+   * @param userId the user id
+   * @return <code>true</code> if the user is on the call other than as a guest
+   * @throws StorageException if the call's origins cannot be read
+   */
+  public boolean isOnCallAsMember(CallInfo call, String userId) throws StorageException {
+    return isOwnerOrMember(call, userId)
+        || call.getParticipants().stream().anyMatch(p -> userId.equals(p.getId()) && !(p instanceof GuestInfo))
+        || isAdmittedOnCall(call, userId);
+  }
+
+  /**
+   * Tells whether a user is the owner of a call or a member of its group owner.
+   */
+  private static boolean isOwnerOrMember(CallInfo call, String userId) {
     IdentityInfo owner = call.getOwner();
-    if (owner != null) {
-      if (OWNER_TYPE_USER.equals(owner.getType()) && userId.equals(owner.getId())) {
-        return true;
-      }
-      if (owner.isGroup() && GroupInfo.class.cast(owner).getMembers().containsKey(userId)) {
-        return true;
-      }
+    if (owner == null) {
+      return false;
     }
-    return call.getParticipants().stream().anyMatch(p -> userId.equals(p.getId()));
+    return (OWNER_TYPE_USER.equals(owner.getType()) && userId.equals(owner.getId()))
+        || (owner.isGroup() && GroupInfo.class.cast(owner).getMembers().containsKey(userId));
   }
 
   /**

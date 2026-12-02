@@ -60,7 +60,9 @@ import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityRegistry;
 import org.exoplatform.webconferencing.CallInfo;
 import org.exoplatform.webconferencing.GroupInfo;
+import org.exoplatform.webconferencing.GuestInfo;
 import org.exoplatform.webconferencing.IdentityInfo;
+import org.exoplatform.webconferencing.InvalidCallException;
 import org.exoplatform.webconferencing.UserInfo;
 import org.exoplatform.webconferencing.WebConferencingService;
 import org.exoplatform.webconferencing.client.ErrorInfo;
@@ -106,6 +108,7 @@ public class CometdWebConferencingServiceTest {
     webConferencing = mock(WebConferencingService.class);
     // The service's own rule decides, on what the test stubs of the admission
     when(webConferencing.isOnCall(any(), anyString())).thenCallRealMethod();
+    when(webConferencing.isOnCallAsMember(any(), anyString())).thenCallRealMethod();
     when(webConferencing.canChangeCall(any(), anyString(), any())).thenReturn(true);
     session = mock(ServerSession.class);
     when(exoBayeux.isSubscribed(SESSION_USER, SESSION_ID)).thenReturn(true);
@@ -265,6 +268,67 @@ public class CometdWebConferencingServiceTest {
 
     verify(caller).failure(UNAUTHORIZED);
     verify(webConferencing, never()).addGuest(anyString(), anyString());
+  }
+
+  @Test
+  public void testGuestOfACallIsRefusedItsDeletion() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callWithGuest(SESSION_USER));
+
+    runCallCommand(SESSION_USER, "delete", Map.of());
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).stopCall(anyString(), anyBoolean());
+  }
+
+  @Test
+  public void testGuestOfACallIsRefusedItsStop() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callWithGuest(SESSION_USER));
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "stopped"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).stopCall(anyString(), anyBoolean());
+  }
+
+  @Test
+  public void testGuestOfACallIsRefusedTheUpdateOfItsInvites() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callWithGuest(SESSION_USER));
+
+    runCallCommand(SESSION_USER, "update_invites", Map.of("invites", new ArrayList<>()));
+
+    verify(caller).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testGuestOfACallIsRefusedAddingSomeoneElse() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callWithGuest(SESSION_USER));
+
+    runCallCommand(SESSION_USER, "add_guest", Map.of("guestId", "guest-2"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).addGuest(anyString(), anyString());
+  }
+
+  @Test
+  public void testGuestOfACallReadsIt() throws Exception {
+    CallInfo call = callWithGuest(SESSION_USER);
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "get", Map.of());
+
+    verify(caller, never()).failure(UNAUTHORIZED);
+    verify(caller).result(nullable(Object.class));
+  }
+
+  @Test
+  public void testRightThatCannotBeReadIsAnsweredAsAServerError() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenThrow(new InvalidCallException("unreadable"));
+
+    runCallCommand(SESSION_USER, "delete", Map.of());
+
+    verify(caller).failure(ErrorInfo.serverError("Error checking the right on the call").asJSON());
+    verify(caller, never()).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).stopCall(anyString(), anyBoolean());
   }
 
   @Test
@@ -646,5 +710,11 @@ public class CometdWebConferencingServiceTest {
     arguments.put("timestamp", "2026-11-09T20:00:00.000Z");
     arguments.put("data", "call started");
     return arguments;
+  }
+
+  private CallInfo callWithGuest(String guestId) {
+    CallInfo call = callOf(spaceWithMembers("mary"));
+    call.addParticipant(new GuestInfo(guestId));
+    return call;
   }
 }

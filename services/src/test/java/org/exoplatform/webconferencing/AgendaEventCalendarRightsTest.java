@@ -39,7 +39,9 @@ import org.junit.jupiter.api.Test;
 
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.model.Event;
+import org.exoplatform.agenda.model.EventConference;
 import org.exoplatform.agenda.service.AgendaCalendarService;
+import org.exoplatform.agenda.service.AgendaEventConferenceService;
 import org.exoplatform.agenda.service.AgendaEventService;
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
@@ -54,12 +56,15 @@ class AgendaEventCalendarRightsTest {
 
   private AgendaEventService    eventService;
 
+  private AgendaEventConferenceService conferenceService;
+
   private ExoContainer          container;
 
   @BeforeEach
   void setUp() {
     calendarService = mock(AgendaCalendarService.class);
     eventService = mock(AgendaEventService.class);
+    conferenceService = mock(AgendaEventConferenceService.class);
     container = mock(ExoContainer.class);
   }
 
@@ -121,6 +126,7 @@ class AgendaEventCalendarRightsTest {
   void testServiceAsksTheAgendaOfTheCurrentContainerOnce() {
     when(container.getComponentInstanceOfType(AgendaCalendarService.class)).thenReturn(calendarService);
     when(container.getComponentInstanceOfType(AgendaEventService.class)).thenReturn(eventService);
+    when(container.getComponentInstanceOfType(AgendaEventConferenceService.class)).thenReturn(conferenceService);
     ExoContainerContext.setCurrentContainer(container);
     WebConferencingService webConferencing = mock(WebConferencingService.class, CALLS_REAL_METHODS);
 
@@ -169,6 +175,32 @@ class AgendaEventCalendarRightsTest {
     assertFalse(EventCalendarRights.NONE.canUpdateEvent(42, 5, 7));
   }
 
+  @Test
+  void testEventHoldsTheCallOneOfItsConferencesLinksTo() {
+    when(conferenceService.getEventConferences(42)).thenReturn(List.of(conference("https://meet.example/other"),
+                                                                       conference("https://site/jitsi/meet/g_5-abc?inviteId=x")));
+    when(conferenceService.getEventConferences(43)).thenReturn(List.of(conference("https://site/jitsi/meet/g_5-abcd"),
+                                                                       conference(null)));
+
+    assertTrue(rights().holdsCall(42, "g_5-abc"));
+    assertFalse(rights().holdsCall(43, "g_5-abc"));
+    assertFalse(rights().holdsCall(44, "g_5-abc"));
+  }
+
+  @Test
+  void testFailureOfTheAgendaIsReadAsNotHoldingTheCall() {
+    when(conferenceService.getEventConferences(42)).thenThrow(new IllegalStateException("broken"));
+
+    assertFalse(rights().holdsCall(42, "g_5-abc"));
+    assertFalse(EventCalendarRights.NONE.holdsCall(42, "g_5-abc"));
+  }
+
+  private static EventConference conference(String url) {
+    EventConference conference = new EventConference();
+    conference.setUrl(url);
+    return conference;
+  }
+
   private static Event event(long id, long calendarId) {
     Event event = new Event();
     event.setId(id);
@@ -177,7 +209,7 @@ class AgendaEventCalendarRightsTest {
   }
 
   private EventCalendarRights rights() {
-    return new AgendaEventCalendarRights(calendarService, eventService);
+    return new AgendaEventCalendarRights(calendarService, eventService, conferenceService);
   }
 
   private static Calendar calendar(long id, boolean deleted) {

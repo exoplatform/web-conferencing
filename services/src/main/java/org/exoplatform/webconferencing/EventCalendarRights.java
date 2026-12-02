@@ -49,4 +49,16 @@ interface EventCalendarRights {
   default boolean canUpdateEvent(long eventId, long ownerIdentityId, long userIdentityId) {
     return false;
   }
+
+  /**
+   * Tells whether an event holds a call: one of its web conferences has a link whose path, before its query, ends
+   * with the call's id, as a connector builds the link of its calls.
+   *
+   * @param eventId the event id
+   * @param callId the call id
+   * @return <code>true</code> if one of the event's web conferences links to the call, <code>false</code> by default
+   */
+  default boolean holdsCall(long eventId, String callId) {
+    return false;
+  }
 }

@@ -34,6 +34,7 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -122,6 +123,20 @@ class WebConferencingServiceCallRightsTest {
   }
 
   @Test
+  void testGroupCallOfTheOwnerIsNotReplacedByAGuestOfIt() throws Exception {
+    asUser("eve");
+    inSpace1("eve");
+    doReturn("old").when(webConferencing).findGroupCallId("space1");
+    CallInfo old = callOf("old", group("space1", WebConferencingService.OWNER_TYPE_SPACE, "mary"));
+    old.addParticipant(new GuestInfo("eve"));
+    doReturn(old).when(webConferencing).findCallById("old", true);
+
+    assertThrows(CallConflictException.class, () -> createGroupCall("new"));
+
+    verify(webConferencing, never()).deleteCall(anyString());
+  }
+
+  @Test
   void testCallOfASpaceIsNotCreatedByAUserNotInIt() throws Exception {
     asUser("eve");
     when(spaceService.getSpaceByPrettyName("space1")).thenReturn(new Space());
@@ -151,6 +166,18 @@ class WebConferencingServiceCallRightsTest {
   void testOneToOneCallRecordIsNotReplacedByAUserNotOnIt() throws Exception {
     asUser("eve");
     doReturn(oneToOne("c1")).when(webConferencing).findCallById("c1", true);
+
+    assertThrows(CallConflictException.class, () -> createOneToOneCall("c1"));
+
+    verify(webConferencing, never()).invalidateCall(anyString(), anyBoolean());
+  }
+
+  @Test
+  void testOneToOneCallRecordIsNotReplacedByAGuestOfIt() throws Exception {
+    asUser("eve");
+    CallInfo call = oneToOne("c1");
+    call.addParticipant(new GuestInfo("eve"));
+    doReturn(call).when(webConferencing).findCallById("c1", true);
 
     assertThrows(CallConflictException.class, () -> createOneToOneCall("c1"));
 
@@ -340,6 +367,58 @@ class WebConferencingServiceCallRightsTest {
   }
 
   @Test
+  void testGuestOfACallIsNotOnItAsAMember() throws Exception {
+    CallInfo call = callOf("c1", group("space1", WebConferencingService.OWNER_TYPE_SPACE, "mary"));
+    call.addParticipant(new GuestInfo("guest-1"));
+    call.addParticipant(new UserInfo("paul", "Paul", "Jones"));
+
+    assertFalse(webConferencing.isOnCallAsMember(call, "guest-1"));
+    assertTrue(webConferencing.isOnCallAsMember(call, "paul"));
+    assertTrue(webConferencing.isOnCallAsMember(call, "mary"));
+  }
+
+  @Test
+  void testMemberOfTheSpaceWhoJoinedAsAGuestIsOnItsCallAsAMember() throws Exception {
+    CallInfo call = callOf("c1", group("space1", WebConferencingService.OWNER_TYPE_SPACE, "mary"));
+    call.addParticipant(new GuestInfo("mary"));
+
+    assertTrue(webConferencing.isOnCallAsMember(call, "mary"));
+  }
+
+  @Test
+  void testCallIsNotGivenToAnOwnerOfAnotherKind() throws Exception {
+    asUser("mary");
+    doReturn(callOf("c1", group("space1", WebConferencingService.OWNER_TYPE_SPACE, "mary"))).when(webConferencing).getCall("c1");
+
+    assertThrows(CallArgumentException.class, () -> updateCallOwner("c1", "mary", WebConferencingService.OWNER_TYPE_USER));
+
+    verify(webConferencing, never()).createOwner(anyString(), anyString(), anyString(), anyBoolean(), anyBoolean(), anyBoolean(),
+                                                 anyBoolean());
+  }
+
+  @Test
+  void testOneToOneCallIsNotGivenToAnotherUser() throws Exception {
+    asUser("paul");
+    doReturn(oneToOne("c1")).when(webConferencing).getCall("c1");
+
+    assertThrows(CallArgumentException.class, () -> updateCallOwner("c1", "eve", WebConferencingService.OWNER_TYPE_USER));
+
+    verify(webConferencing, never()).createOwner(anyString(), anyString(), anyString(), anyBoolean(), anyBoolean(), anyBoolean(),
+                                                 anyBoolean());
+  }
+
+  @Test
+  void testChatRoomCallIsNotGivenToAnotherRoom() throws Exception {
+    asUser("mary");
+    doReturn(callOf("c1", group("room1", WebConferencingService.OWNER_TYPE_CHATROOM, "mary"))).when(webConferencing).getCall("c1");
+
+    assertThrows(CallArgumentException.class, () -> updateCallOwner("c1", "room2", WebConferencingService.OWNER_TYPE_CHATROOM));
+
+    verify(webConferencing, never()).createOwner(anyString(), anyString(), anyString(), anyBoolean(), anyBoolean(), anyBoolean(),
+                                                 anyBoolean());
+  }
+
+  @Test
   void testOwnerAndParticipantsStayOnTheCall() throws Exception {
     CallInfo call = oneToOne("c1");
 
@@ -457,7 +536,7 @@ class WebConferencingServiceCallRightsTest {
     Space space = new Space();
     space.setPrettyName("space2");
     when(spaceService.getSpaceByPrettyName("space2")).thenReturn(space);
-    doReturn(oneToOne("c1")).when(webConferencing).getCall("c1");
+    doReturn(callOf("c1", group("space1", WebConferencingService.OWNER_TYPE_SPACE, "eve"))).when(webConferencing).getCall("c1");
 
     assertThrows(CallArgumentException.class, () -> updateCallOwner("c1", "space2", WebConferencingService.OWNER_TYPE_SPACE));
 
@@ -470,7 +549,7 @@ class WebConferencingServiceCallRightsTest {
     asUser("eve");
     maryHostingThePersonalEvent();
     userWithIdentity("eve", "8");
-    doReturn(oneToOne("c1")).when(webConferencing).getCall("c1");
+    doReturn(callOf("c1", group("100", WebConferencingService.OWNER_TYPE_SPACEEVENT, "eve"))).when(webConferencing).getCall("c1");
 
     assertThrows(CallArgumentException.class,
                  () -> updateCallOwner("c1", OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT));
@@ -483,7 +562,7 @@ class WebConferencingServiceCallRightsTest {
   void testCallGivenToAnEventTheUserMayChangeGoesOn() throws Exception {
     asUser("mary");
     maryHostingThePersonalEvent();
-    doReturn(oneToOne("c1")).when(webConferencing).getCall("c1");
+    doReturn(callOf("c1", group("100", WebConferencingService.OWNER_TYPE_SPACEEVENT, "mary"))).when(webConferencing).getCall("c1");
     doThrow(new IllegalStateException("end of the test")).when(webConferencing)
                                                           .createOwner(eq(OWNER_ID),
                                                                        eq(WebConferencingService.OWNER_TYPE_SPACEEVENT),
@@ -532,6 +611,7 @@ class WebConferencingServiceCallRightsTest {
     maryHostingThePersonalEvent();
     userWithIdentity("eve", "8");
     when(eventCalendarRights.canUpdateEvent(42L, 5L, 8L)).thenReturn(true);
+    when(eventCalendarRights.holdsCall(42L, "c1")).thenReturn(true);
     CallInfo eventCall = callOf("c1", group(OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "eve"));
 
     assertTrue(webConferencing.canChangeCall(eventCall, "eve", "42"));
@@ -539,7 +619,20 @@ class WebConferencingServiceCallRightsTest {
     // without an event, or with an id that is not one, the calendar rule applies
     assertFalse(webConferencing.canChangeCall(eventCall, "eve", null));
     assertFalse(webConferencing.canChangeCall(eventCall, "eve", "42;1"));
-    verify(eventCalendarRights, never()).canUpdateEvent(anyLong(), eq(5L), eq(1L));
+    verify(eventCalendarRights).canUpdateEvent(42L, 5L, 8L);
+    verify(eventCalendarRights).canUpdateEvent(43L, 5L, 8L);
+    verify(eventCalendarRights, times(2)).canUpdateEvent(anyLong(), anyLong(), anyLong());
+  }
+
+  @Test
+  void testEventCallIsNotChangedFromAnotherEventOfTheHostThatDoesNotHoldIt() throws Exception {
+    maryHostingThePersonalEvent();
+    userWithIdentity("eve", "8");
+    when(eventCalendarRights.canUpdateEvent(44L, 5L, 8L)).thenReturn(true);
+    CallInfo eventCall = callOf("c1", group(OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "eve"));
+
+    assertFalse(webConferencing.canChangeCall(eventCall, "eve", "44"));
+    verify(eventCalendarRights).holdsCall(44L, "c1");
   }
 
   @Test

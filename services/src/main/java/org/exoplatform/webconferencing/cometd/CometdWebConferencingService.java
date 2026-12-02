@@ -113,7 +113,6 @@ import org.exoplatform.webconferencing.UserState;
 import org.exoplatform.webconferencing.WebConferencingException;
 import org.exoplatform.webconferencing.WebConferencingService;
 import org.exoplatform.webconferencing.client.ErrorInfo;
-import org.exoplatform.webconferencing.dao.StorageException;
 import org.exoplatform.webconferencing.cometd.CometdWebConferencingService.CallService.CallChannelContext.CallClient;
 import org.exoplatform.webconferencing.support.CallLog;
 import org.exoplatform.webconferencing.support.CallLogService;
@@ -1982,7 +1981,10 @@ public class CometdWebConferencingService implements Startable {
                     String command = asString(arguments.get("command"));
                     if (isValidArg(command)) {
                       CallInfo[] checkedCall = new CallInfo[1];
-                      if (!isCallCommandAllowed(webConferencing, command, arguments, id, currentUserId, checkedCall)) {
+                      CallCommandRight right = checkCallCommand(webConferencing, command, arguments, id, currentUserId, checkedCall);
+                      if (right == CallCommandRight.FAILED) {
+                        caller.failure(ErrorInfo.serverError("Error checking the right on the call").asJSON());
+                      } else if (right == CallCommandRight.REFUSED) {
                         if (LOG.isDebugEnabled()) {
                           LOG.debug("Refused call command " + command + " of '" + currentUserId + "' on '" + id + "': not allowed on the call");
                         }
@@ -2586,9 +2588,22 @@ public class CometdWebConferencingService implements Startable {
   }
 
   /**
+   * The answer of {@link #checkCallCommand}.
+   */
+  protected enum CallCommandRight {
+    /** The command may run. */
+    ALLOWED,
+    /** The command is refused to the user. */
+    REFUSED,
+    /** The right could not be read: the command is refused, as a failure of the server. */
+    FAILED
+  }
+
+  /**
    * Tells whether a call command may run for the user of the session. A command that acts on an existing call runs
    * only for the call's owner, one of its participants (the members of a space, of a chat room or of a space event are
-   * participants of its call) or, for adding a guest, the holder of the call's invitation who adds themselves. A
+   * participants of its call) or, for adding a guest, the holder of the call's invitation who adds themselves. A guest
+   * the invitation added joins and leaves the call, but does not stop, delete or change it, nor add someone else. A
    * command that changes the call of an event runs only for whoever may change the event's web conference. The
    * commands that do not need a right on the call, the leave and the decline of the user, and the commands of calls
    * that do not exist, are not refused here.
@@ -2600,51 +2615,67 @@ public class CometdWebConferencingService implements Startable {
    * @param userId the user of the session
    * @param checkedCall receives, as its first element, the call read for the check when the user is on it, so that a
    *          command answering with the call does not read it again
-   * @return <code>true</code> if the command may run, <code>false</code> if it is refused
+   * @return whether the command may run, is refused, or could not be checked
    */
-  protected boolean isCallCommandAllowed(WebConferencingService service,
-                                         String command,
-                                         Map<String, Object> arguments,
-                                         String callId,
-                                         String userId,
-                                         CallInfo[] checkedCall) {
+  protected CallCommandRight checkCallCommand(WebConferencingService service,
+                                              String command,
+                                              Map<String, Object> arguments,
+                                              String callId,
+                                              String userId,
+                                              CallInfo[] checkedCall) {
     if (!isCallRightRequired(command, arguments)) {
-      return true;
+      return CallCommandRight.ALLOWED;
     }
     try {
       CallInfo call = service.getCall(callId);
       if (call == null) {
-        return true;
+        return CallCommandRight.ALLOWED;
       }
       if (service.isOnCall(call, userId)) {
-        if ((isCallChange(command, arguments) || isGuestOfAnother(command, arguments, userId))
-            && !service.canChangeCall(call, userId, eventIdOf(command, arguments))) {
-          return false;
+        boolean change = isCallChange(command, arguments) || isGuestOfAnother(command, arguments, userId);
+        if ((change || isStop(command, arguments)) && !service.isOnCallAsMember(call, userId)) {
+          return CallCommandRight.REFUSED;
+        }
+        if (change && !service.canChangeCall(call, userId, eventIdOf(command, arguments))) {
+          return CallCommandRight.REFUSED;
         }
         checkedCall[0] = call;
-        return true;
+        return CallCommandRight.ALLOWED;
       }
       if (COMMAND_ADD_GUEST.equals(command)) {
         String inviteId = asString(arguments.get("inviteId"));
-        return inviteId != null && userId.equals(asString(arguments.get("guestId"))) && service.checkInvite(callId, inviteId, userId);
+        if (inviteId != null && userId.equals(asString(arguments.get("guestId"))) && service.checkInvite(callId, inviteId, userId)) {
+          return CallCommandRight.ALLOWED;
+        }
       }
-      return false;
-    } catch (Throwable e) {
+      return CallCommandRight.REFUSED;
+    } catch (Exception e) {
       LOG.error("Error checking the right of '" + userId + "' on call '" + callId + "'", e);
-      return false;
+      return CallCommandRight.FAILED;
     }
   }
 
   /**
-   * Tells whether a command changes the call it names: an update of its information or participants, its deletion or
-   * a change of its invitations.
+   * Tells whether a command adds to a call a guest other than the user who sends it.
    *
    * @param command the command
    * @param arguments the arguments of the command
-   * @return <code>true</code> if the command changes the call
+   * @param userId the user of the session
+   * @return <code>true</code> if the command adds someone else as a guest
    */
   private boolean isGuestOfAnother(String command, Map<String, Object> arguments, String userId) {
     return COMMAND_ADD_GUEST.equals(command) && !userId.equals(asString(arguments.get("guestId")));
+  }
+
+  /**
+   * Tells whether a command stops the call it names.
+   *
+   * @param command the command
+   * @param arguments the arguments of the command
+   * @return <code>true</code> if the command sets the call's state to stopped
+   */
+  private boolean isStop(String command, Map<String, Object> arguments) {
+    return COMMAND_UPDATE.equals(command) && CallState.STOPPED.equals(asString(arguments.get("state")));
   }
 
   /**
@@ -2672,6 +2703,14 @@ public class CometdWebConferencingService implements Startable {
     return obj instanceof Number number ? String.valueOf(number.longValue()) : asString(obj);
   }
 
+  /**
+   * Tells whether a command changes the call it names: an update of its information or participants, its deletion or
+   * a change of its invitations.
+   *
+   * @param command the command
+   * @param arguments the arguments of the command
+   * @return <code>true</code> if the command changes the call
+   */
   private boolean isCallChange(String command, Map<String, Object> arguments) {
     return COMMAND_DELETE.equals(command) || COMMAND_UPDATE_INVITES.equals(command)
         || (COMMAND_UPDATE.equals(command) && (arguments.get("info") != null || arguments.get("participants") != null));
