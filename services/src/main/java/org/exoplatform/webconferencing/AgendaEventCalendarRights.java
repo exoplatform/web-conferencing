@@ -31,7 +31,8 @@ import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 
 /**
- * The agenda's answer to whether a user may create the events of a user's calendars. The only class of the service
+ * The agenda's answers to whether a user may create the events of a user's calendars, whether a user may edit an
+ * event, and whether an event's web conferences link to a call. The only class of the service
  * that names the agenda's types: the service loads without the agenda add-on, and then gets
  * {@link EventCalendarRights#NONE} instead.
  */

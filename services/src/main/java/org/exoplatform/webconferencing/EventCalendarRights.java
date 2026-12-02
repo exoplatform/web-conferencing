@@ -19,8 +19,9 @@
 package org.exoplatform.webconferencing;
 
 /**
- * Whether a user may create the events of a user's calendars, as the agenda decides it: the calendars' owner, or a
- * colleague the owner shared one of them with for editing. The call of a personal event follows that right.
+ * The agenda's rights the call of a personal event follows: whether a user may create the events of a user's calendars
+ * (the calendars' owner, or a colleague the owner shared one of them with for editing), whether a user may edit an
+ * event, and whether an event's web conferences link to a call.
  */
 @FunctionalInterface
 interface EventCalendarRights {

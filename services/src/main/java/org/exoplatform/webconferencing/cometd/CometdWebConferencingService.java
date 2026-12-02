@@ -2588,22 +2588,11 @@ public class CometdWebConferencingService implements Startable {
   }
 
   /**
-   * The answer of {@link #checkCallCommand}.
-   */
-  protected enum CallCommandRight {
-    /** The command may run. */
-    ALLOWED,
-    /** The command is refused to the user. */
-    REFUSED,
-    /** The right could not be read: the command is refused, as a failure of the server. */
-    FAILED
-  }
-
-  /**
    * Tells whether a call command may run for the user of the session. A command that acts on an existing call runs
    * only for the call's owner, one of its participants (the members of a space, of a chat room or of a space event are
    * participants of its call) or, for adding a guest, the holder of the call's invitation who adds themselves. A guest
-   * the invitation added joins and leaves the call, but does not stop, delete or change it, nor add someone else. A
+   * the invitation added joins and leaves the call, but does not send the commands that start, stop, delete or change
+   * it, nor add someone else. A
    * command that changes the call of an event runs only for whoever may change the event's web conference. The
    * commands that do not need a right on the call, the leave and the decline of the user, and the commands of calls
    * that do not exist, are not refused here.
@@ -2633,7 +2622,7 @@ public class CometdWebConferencingService implements Startable {
       }
       if (service.isOnCall(call, userId)) {
         boolean change = isCallChange(command, arguments) || isGuestOfAnother(command, arguments, userId);
-        if ((change || isStop(command, arguments)) && !service.isOnCallAsMember(call, userId)) {
+        if ((change || isStartOrStop(command, arguments)) && !service.isOnCallAsMember(call, userId)) {
           return CallCommandRight.REFUSED;
         }
         if (change && !service.canChangeCall(call, userId, eventIdOf(command, arguments))) {
@@ -2668,14 +2657,18 @@ public class CometdWebConferencingService implements Startable {
   }
 
   /**
-   * Tells whether a command stops the call it names.
+   * Tells whether a command starts or stops the call it names.
    *
    * @param command the command
    * @param arguments the arguments of the command
-   * @return <code>true</code> if the command sets the call's state to stopped
+   * @return <code>true</code> if the command sets the call's state to started or stopped
    */
-  private boolean isStop(String command, Map<String, Object> arguments) {
-    return COMMAND_UPDATE.equals(command) && CallState.STOPPED.equals(asString(arguments.get("state")));
+  private boolean isStartOrStop(String command, Map<String, Object> arguments) {
+    if (!COMMAND_UPDATE.equals(command)) {
+      return false;
+    }
+    String state = asString(arguments.get("state"));
+    return CallState.STARTED.equals(state) || CallState.STOPPED.equals(state);
   }
 
   /**

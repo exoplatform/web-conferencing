@@ -291,6 +291,16 @@ public class CometdWebConferencingServiceTest {
   }
 
   @Test
+  public void testGuestOfACallIsRefusedItsRestart() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callWithGuest(SESSION_USER));
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "started"));
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).startCall(anyString(), anyString());
+  }
+
+  @Test
   public void testGuestOfACallIsRefusedTheUpdateOfItsInvites() throws Exception {
     when(webConferencing.getCall(CALL_ID)).thenReturn(callWithGuest(SESSION_USER));
 
@@ -340,6 +350,19 @@ public class CometdWebConferencingServiceTest {
     runCallCommand(SESSION_USER, "delete", Map.of());
 
     verify(webConferencing).stopCall(CALL_ID, true);
+    verify(caller, never()).failure(UNAUTHORIZED);
+  }
+
+  @Test
+  public void testParticipantOfACallStartsIt() throws Exception {
+    CallInfo call = callOf(new UserInfo(OTHER_USER, "Mary", "Smith"));
+    call.addParticipant(new UserInfo(SESSION_USER, "John", "Smith"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.startCall(eq(CALL_ID), any())).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "started"));
+
+    verify(webConferencing).startCall(eq(CALL_ID), any());
     verify(caller, never()).failure(UNAUTHORIZED);
   }
 
