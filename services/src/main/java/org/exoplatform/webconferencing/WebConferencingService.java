@@ -5380,7 +5380,7 @@ public class WebConferencingService implements Startable {
 
   /**
    * Gets the page, relative to the portal, of the space's Documents folder
-   * holding a file: <code>g/:spaces:&lt;group&gt;/&lt;group&gt;/documents[/&lt;folder&gt;...]</code>
+   * holding a file: <code>g/:spaces:&lt;group&gt;/&lt;pretty name&gt;/documents[/&lt;folder&gt;...]</code>
    * for a file under <code>&lt;groups path&gt;/spaces/&lt;group&gt;/Documents/</code>.
    *
    * @param documentPath the JCR path of the file, or <code>null</code>
@@ -5397,8 +5397,13 @@ public class WebConferencingService implements Startable {
     if (segments.length < 3 || !"Documents".equals(segments[1])) {
       return null;
     }
-    String group = encodePathSegment(segments[0]);
-    StringBuilder page = new StringBuilder("g/:spaces:").append(group).append("/").append(group).append("/documents");
+    // a renamed space keeps its group but its pages take its pretty name
+    Space space = spaceService.getSpaceByGroupId("/spaces/" + segments[0]);
+    String prettyName = space == null ? segments[0] : space.getPrettyName();
+    StringBuilder page = new StringBuilder("g/:spaces:").append(encodePathSegment(segments[0]))
+                                                        .append("/")
+                                                        .append(encodePathSegment(prettyName))
+                                                        .append("/documents");
     for (int i = 2; i < segments.length - 1; i++) {
       page.append("/").append(encodePathSegment(segments[i]));
     }

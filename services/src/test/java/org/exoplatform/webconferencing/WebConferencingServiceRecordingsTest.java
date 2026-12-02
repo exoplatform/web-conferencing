@@ -429,6 +429,12 @@ class WebConferencingServiceRecordingsTest {
                  service.getSpaceFolderPage("/Groups/spaces/sales/Documents/r.mp4"));
     assertEquals("g/:spaces:sales/sales/documents/my%20calls",
                  service.getSpaceFolderPage("/Groups/spaces/sales/Documents/my calls/r.mp4"));
+    // a renamed space keeps its group, its pages take its pretty name
+    Space renamed = mock(Space.class);
+    when(renamed.getPrettyName()).thenReturn("sales_team");
+    when(spaceService.getSpaceByGroupId("/spaces/sales_old")).thenReturn(renamed);
+    assertEquals("g/:spaces:sales_old/sales_team/documents/recordings",
+                 service.getSpaceFolderPage("/Groups/spaces/sales_old/Documents/recordings/r.mp4"));
     assertNull(service.getSpaceFolderPage("/Users/j___/jo___/joe/Private/recordings/r.mp4"));
     assertNull(service.getSpaceFolderPage("/Groups/spaces/sales/ApplicationData/r.mp4"));
     assertNull(service.getSpaceFolderPage("/Groups/spaces/sales"));
