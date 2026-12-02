@@ -526,6 +526,9 @@ public class WebConferencingService implements Startable {
   /** The Constant CMS_GROUPS_PATH. */
   public static final String                         CMS_GROUPS_PATH        = "groupsPath";
 
+  /** The name of a space's Documents folder. */
+  public static final String                         SPACE_DOCUMENTS_FOLDER = "Documents";
+
   /** The Constant EXO_TITLE_PROP. */
   public static final String                         EXO_TITLE_PROP         = "exo:title";
 
@@ -3421,7 +3424,7 @@ public class WebConferencingService implements Startable {
       Node rootSpace = null;
       Space space = spaceService.getSpaceByPrettyName(identity);
       rootSpace = (Node) session.getItem(nodeCreator.getJcrPath(CMS_GROUPS_PATH) + space.getGroupId());
-      folderNode = rootSpace.getNode("Documents");
+      folderNode = rootSpace.getNode(SPACE_DOCUMENTS_FOLDER);
     } else if (OWNER_TYPE_SPACEEVENT.equals(type)) {
       Identity hostIdentity = socialIdentityManager.getIdentity(identity);
       if (hostIdentity.isSpace()) {
@@ -3430,7 +3433,7 @@ public class WebConferencingService implements Startable {
           throw new RepositoryException("Cannot find the space hosting the event: " + hostIdentity.getRemoteId());
         }
         Node rootSpace = (Node) session.getItem(nodeCreator.getJcrPath(CMS_GROUPS_PATH) + space.getGroupId());
-        folderNode = rootSpace.getNode("Documents");
+        folderNode = rootSpace.getNode(SPACE_DOCUMENTS_FOLDER);
       } else {
         // A user hosts the event (personal event): its private folder holds the recording
         folderNode = getUserPrivateFolderNode(sessionProvider, hostIdentity.getRemoteId());
@@ -5394,7 +5397,7 @@ public class WebConferencingService implements Startable {
     }
     // <group>/Documents/[<folder>/...]<file>
     String[] segments = documentPath.substring(spacesPath.length()).split("/");
-    if (segments.length < 3 || !"Documents".equals(segments[1])) {
+    if (segments.length < 3 || !SPACE_DOCUMENTS_FOLDER.equals(segments[1])) {
       return null;
     }
     // a renamed space keeps its group but its pages take its pretty name

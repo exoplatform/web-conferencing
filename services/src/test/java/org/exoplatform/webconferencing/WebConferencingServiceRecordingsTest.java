@@ -31,6 +31,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.spy;
@@ -49,6 +50,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import org.exoplatform.social.core.service.LinkProvider;
+import org.exoplatform.commons.utils.CommonsUtils;
+import org.mockito.MockedStatic;
 import org.apache.commons.fileupload2.core.FileUploadException;
 import javax.jcr.Node;
 import javax.jcr.RepositoryException;
@@ -413,6 +417,26 @@ class WebConferencingServiceRecordingsTest {
                                                                                                               nullable(String.class));
 
     assertEquals("doc1@" + path, service.getRecordingUrl("sales", "r.mp4", WebConferencingService.OWNER_TYPE_SPACE));
+  }
+
+  /**
+   * The preview link opens a space file on its space folder page and any other
+   * file on the current site's Documents (EXO-96193).
+   */
+  @Test
+  void thePreviewLinkOpensTheFolderPageOfTheFile() {
+    when(nodeCreator.getJcrPath("groupsPath")).thenReturn("/Groups");
+    try (MockedStatic<CommonsUtils> commonsUtils = mockStatic(CommonsUtils.class);
+         MockedStatic<LinkProvider> linkProvider = mockStatic(LinkProvider.class)) {
+      commonsUtils.when(CommonsUtils::getCurrentDomain).thenReturn("https://host");
+      commonsUtils.when(CommonsUtils::getCurrentPortalOwner).thenReturn("dw");
+      linkProvider.when(() -> LinkProvider.getPortalName(null)).thenReturn("portal");
+
+      assertEquals("https://host/portal/g/:spaces:sales/sales/documents/recordings?documentPreviewId=doc1",
+                   service.buildDocumentPreviewUrl("doc1", "/Groups/spaces/sales/Documents/recordings/r.mp4"));
+      assertEquals("https://host/portal/dw/documents?documentPreviewId=doc2",
+                   service.buildDocumentPreviewUrl("doc2", "/Users/j___/jo___/joe/Private/recordings/r.mp4"));
+    }
   }
 
   /**
