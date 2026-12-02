@@ -5266,18 +5266,38 @@ public class WebConferencingService implements Startable {
 
   /**
    * Tells whether a user is on a call as more than a guest: as {@link #isOnCall(CallInfo, String)} tells, but not only
-   * as a guest the call's invitation added. A guest joins and leaves the call; it does not stop, delete or change it,
-   * nor add someone else to it.
+   * as a guest the call's invitation added. A guest joins and leaves the call; it sends none of the commands that
+   * start, stop, delete or change it, nor adds someone else to it. A participant is a guest when the call holds them as a guest or when their
+   * stored row says so: a platform user the invitation added is read back with the call as a user, and only the
+   * stored row tells them apart.
    *
    * @param call the call
    * @param userId the user id
    * @return <code>true</code> if the user is on the call other than as a guest
-   * @throws StorageException if the call's origins cannot be read
+   * @throws StorageException if the call's origins or the user's participant row cannot be read
    */
   public boolean isOnCallAsMember(CallInfo call, String userId) throws StorageException {
     return isOwnerOrMember(call, userId)
-        || call.getParticipants().stream().anyMatch(p -> userId.equals(p.getId()) && !(p instanceof GuestInfo))
+        || (call.getParticipants().stream().anyMatch(p -> userId.equals(p.getId()) && !(p instanceof GuestInfo))
+            && !isStoredAsGuest(call.getId(), userId))
         || isAdmittedOnCall(call, userId);
+  }
+
+  /**
+   * Tells whether the stored participant row of a user on a call says the user is a guest of it.
+   *
+   * @param callId the call id
+   * @param userId the user id
+   * @return <code>true</code> if the user's participant row on the call has the guest type
+   * @throws StorageException if the participant row cannot be read
+   */
+  private boolean isStoredAsGuest(String callId, String userId) throws StorageException {
+    try {
+      ParticipantEntity row = participantsStorage.find(new ParticipantId(userId, callId));
+      return row != null && GuestInfo.TYPE_NAME.equals(row.getType());
+    } catch (IllegalArgumentException | IllegalStateException | PersistenceException e) {
+      throw new StorageException("Error reading participant " + userId + " of call " + callId, e);
+    }
   }
 
   /**

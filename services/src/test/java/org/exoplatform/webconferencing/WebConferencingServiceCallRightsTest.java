@@ -53,9 +53,14 @@ import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.manager.IdentityManager;
 import org.exoplatform.social.core.space.model.Space;
 import org.exoplatform.social.core.space.spi.SpaceService;
+import org.exoplatform.webconferencing.dao.CallDAO;
 import org.exoplatform.webconferencing.dao.OriginDAO;
+import org.exoplatform.webconferencing.dao.ParticipantDAO;
 import org.exoplatform.webconferencing.dao.StorageException;
+import org.exoplatform.webconferencing.domain.CallEntity;
 import org.exoplatform.webconferencing.domain.OriginEntity;
+import org.exoplatform.webconferencing.domain.ParticipantEntity;
+import org.exoplatform.webconferencing.domain.ParticipantId;
 
 /**
  * An existing call is replaced only by someone on it, and the users who may
@@ -73,6 +78,8 @@ class WebConferencingServiceCallRightsTest {
 
   private OriginDAO              originsStorage;
 
+  private ParticipantDAO         participantsStorage;
+
   private EventCalendarRights    eventCalendarRights;
 
   @BeforeEach
@@ -86,6 +93,8 @@ class WebConferencingServiceCallRightsTest {
     ReflectionTestUtils.setField(webConferencing, "spaceService", spaceService);
     ReflectionTestUtils.setField(webConferencing, "originsStorage", originsStorage);
     ReflectionTestUtils.setField(webConferencing, "eventCalendarRights", eventCalendarRights);
+    participantsStorage = mock(ParticipantDAO.class);
+    ReflectionTestUtils.setField(webConferencing, "participantsStorage", participantsStorage);
   }
 
   @AfterEach
@@ -120,6 +129,46 @@ class WebConferencingServiceCallRightsTest {
     assertThrows(CallConflictException.class, () -> createGroupCall("new"));
 
     verify(webConferencing).deleteCall("old");
+  }
+
+  @Test
+  void testPlatformUserTheInvitationAddedIsReadBackAsAGuestOfTheCall() throws Exception {
+    CallDAO callStorage = mock(CallDAO.class);
+    ReflectionTestUtils.setField(webConferencing, "callStorage", callStorage);
+    CallEntity saved = new CallEntity();
+    saved.setId("old");
+    saved.setTitle("Call");
+    saved.setOwnerId("mary");
+    saved.setOwnerType(WebConferencingService.OWNER_TYPE_USER);
+    saved.setProviderType("jitsi");
+    saved.setState(CallState.STARTED);
+    when(callStorage.find("old")).thenReturn(saved);
+    doReturn(new UserInfo("mary", "Mary", "M")).when(webConferencing).userInfo("mary");
+    doReturn(new UserInfo("john", "John", "J")).when(webConferencing).userInfo("john");
+    doReturn(new UserInfo("eve", "Eve", "E")).when(webConferencing).userInfo("eve");
+    doReturn("invite").when(webConferencing).getInviteId("old");
+    ParticipantEntity john = participantRow("john", "old", UserInfo.TYPE_NAME);
+    ParticipantEntity eve = participantRow("eve", "old", GuestInfo.TYPE_NAME);
+    when(participantsStorage.findCallParts("old")).thenReturn(List.of(john, eve));
+    when(participantsStorage.find(new ParticipantId("john", "old"))).thenReturn(john);
+    when(participantsStorage.find(new ParticipantId("eve", "old"))).thenReturn(eve);
+
+    CallInfo call = webConferencing.findCallById("old", true);
+
+    assertTrue(webConferencing.isOnCall(call, "eve"));
+    assertFalse(webConferencing.isOnCallAsMember(call, "eve"));
+    assertTrue(webConferencing.isOnCallAsMember(call, "john"));
+    assertFalse(webConferencing.canReplaceCall("old", "eve", false));
+    assertTrue(webConferencing.canReplaceCall("old", "john", false));
+  }
+
+  @Test
+  void testParticipantRowThatCannotBeReadIsReportedAsAStorageError() throws Exception {
+    CallInfo call = callOf("old", new UserInfo("mary", "Mary", "M"));
+    call.addParticipant(new UserInfo("john", "John", "J"));
+    when(participantsStorage.find(new ParticipantId("john", "old"))).thenThrow(new PersistenceException("down"));
+
+    assertThrows(StorageException.class, () -> webConferencing.isOnCallAsMember(call, "john"));
   }
 
   @Test
@@ -766,5 +815,14 @@ class WebConferencingServiceCallRightsTest {
         return type;
       }
     };
+  }
+
+  private static ParticipantEntity participantRow(String id, String callId, String type) {
+    ParticipantEntity row = new ParticipantEntity();
+    row.setId(id);
+    row.setCallId(callId);
+    row.setType(type);
+    row.setState(UserState.JOINED);
+    return row;
   }
 }

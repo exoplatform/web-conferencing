@@ -49,6 +49,7 @@ import org.cometd.bayeux.server.ServerMessage;
 import org.cometd.bayeux.server.ServerSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mortbay.cometd.continuation.EXoContinuationBayeux;
@@ -58,6 +59,7 @@ import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityRegistry;
+import org.exoplatform.webconferencing.dao.ParticipantDAO;
 import org.exoplatform.webconferencing.CallInfo;
 import org.exoplatform.webconferencing.GroupInfo;
 import org.exoplatform.webconferencing.GuestInfo;
@@ -109,6 +111,8 @@ public class CometdWebConferencingServiceTest {
     // The service's own rule decides, on what the test stubs of the admission
     when(webConferencing.isOnCall(any(), anyString())).thenCallRealMethod();
     when(webConferencing.isOnCallAsMember(any(), anyString())).thenCallRealMethod();
+    // a participant's stored row, which the real rule reads, is absent unless a test stubs it
+    ReflectionTestUtils.setField(webConferencing, "participantsStorage", mock(ParticipantDAO.class));
     when(webConferencing.canChangeCall(any(), anyString(), any())).thenReturn(true);
     session = mock(ServerSession.class);
     when(exoBayeux.isSubscribed(SESSION_USER, SESSION_ID)).thenReturn(true);
