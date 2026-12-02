@@ -24,6 +24,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -66,6 +68,7 @@ import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.container.xml.InitParams;
 import org.exoplatform.container.xml.PropertiesParam;
 import org.exoplatform.services.cms.link.LinkManager;
+import org.exoplatform.services.jcr.impl.core.NodeImpl;
 import org.exoplatform.services.jcr.RepositoryService;
 import org.exoplatform.services.jcr.core.ManageableRepository;
 import org.exoplatform.services.jcr.ext.common.SessionProvider;
@@ -348,7 +351,7 @@ class WebConferencingServiceRecordingsTest {
     Space space = space();
     when(spaceService.isMember(space, VIEWER)).thenReturn(true);
     doReturn(spaceEventCall()).when(service).getCall(CALL_ID);
-    doReturn("preview").when(service).buildDocumentPreviewUrl(anyString());
+    doReturn("preview").when(service).buildDocumentPreviewUrl(anyString(), nullable(String.class));
     List<RecordingInfo> found = new ArrayList<>(List.of(new RecordingInfo("doc1", "t", new Date(), 1, "video/mp4")));
     Date from = Date.from(Instant.parse("2026-10-23T09:00:00Z"));
     Date to = Date.from(Instant.parse("2026-10-23T10:00:00Z"));
@@ -359,6 +362,77 @@ class WebConferencingServiceRecordingsTest {
 
     assertSame(found, recordings);
     assertEquals("preview", recordings.get(0).getPreviewUrl());
+  }
+
+  /**
+   * A listed recording's link is built from its file's path, so a recording in
+   * a space's Documents opens that space's folder (EXO-96193).
+   *
+   * @throws Exception never
+   */
+  @Test
+  void aListedRecordingLinkIsBuiltFromItsPath() throws Exception {
+    Identity viewer = viewer();
+    when(spaceService.isMember(space(), VIEWER)).thenReturn(true);
+    doReturn(spaceEventCall()).when(service).getCall(CALL_ID);
+    String path = "/Groups/spaces/sales/Documents/recordings/r.mp4";
+    doAnswer(invocation -> invocation.getArgument(0) + "@" + invocation.getArgument(1)).when(service)
+                                                                                     .buildDocumentPreviewUrl(anyString(),
+                                                                                                              nullable(String.class));
+    RecordingInfo recording = new RecordingInfo("doc1", "t", new Date(), 1, "video/mp4");
+    recording.setPath(path);
+    when(recordingStorage.findRecordings(viewer, CALL_ID, GROUP_ID, null, null)).thenReturn(new ArrayList<>(List.of(recording)));
+
+    List<RecordingInfo> recordings = service.getCallRecordings(CALL_ID, VIEWER, null, null);
+
+    assertEquals("doc1@" + path, recordings.get(0).getPreviewUrl());
+  }
+
+  /**
+   * The recording notification's link is built from the recording file's path,
+   * so a space call's recording opens the space's recordings folder
+   * (EXO-96193).
+   *
+   * @throws Exception never
+   */
+  @Test
+  void theNotificationLinkIsBuiltFromTheRecordingPath() throws Exception {
+    Node root = mock(Node.class);
+    Node recordings = mock(Node.class);
+    NodeImpl file = mock(NodeImpl.class);
+    String path = "/Groups/spaces/sales/Documents/recordings/r.mp4";
+    doReturn(root).when(service).getRootFolderNode("sales", WebConferencingService.OWNER_TYPE_SPACE);
+    when(root.hasNode("recordings")).thenReturn(true);
+    when(root.getNode("recordings")).thenReturn(recordings);
+    when(recordings.isNodeType("nt:unstructured")).thenReturn(true);
+    when(recordings.getNode("r.mp4")).thenReturn(file);
+    when(file.getIdentifier()).thenReturn("doc1");
+    when(file.getPath()).thenReturn(path);
+    doAnswer(invocation -> invocation.getArgument(0) + "@" + invocation.getArgument(1)).when(service)
+                                                                                     .buildDocumentPreviewUrl(anyString(),
+                                                                                                              nullable(String.class));
+
+    assertEquals("doc1@" + path, service.getRecordingUrl("sales", "r.mp4", WebConferencingService.OWNER_TYPE_SPACE));
+  }
+
+  /**
+   * A file in a space's Documents opens on that space's folder page, a
+   * file anywhere else on no space page (EXO-96193).
+   */
+  @Test
+  void aSpaceFileOpensOnItsSpaceFolderPage() {
+    when(nodeCreator.getJcrPath("groupsPath")).thenReturn("/Groups");
+
+    assertEquals("g/:spaces:sales/sales/documents/recordings",
+                 service.getSpaceFolderPage("/Groups/spaces/sales/Documents/recordings/r.mp4"));
+    assertEquals("g/:spaces:sales/sales/documents",
+                 service.getSpaceFolderPage("/Groups/spaces/sales/Documents/r.mp4"));
+    assertEquals("g/:spaces:sales/sales/documents/my%20calls",
+                 service.getSpaceFolderPage("/Groups/spaces/sales/Documents/my calls/r.mp4"));
+    assertNull(service.getSpaceFolderPage("/Users/j___/jo___/joe/Private/recordings/r.mp4"));
+    assertNull(service.getSpaceFolderPage("/Groups/spaces/sales/ApplicationData/r.mp4"));
+    assertNull(service.getSpaceFolderPage("/Groups/spaces/sales"));
+    assertNull(service.getSpaceFolderPage(null));
   }
 
   /**

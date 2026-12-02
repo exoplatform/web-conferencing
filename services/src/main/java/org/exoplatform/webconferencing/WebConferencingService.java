@@ -22,6 +22,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.sql.SQLIntegrityConstraintViolationException;
 import java.text.DecimalFormat;
@@ -5083,7 +5084,7 @@ public class WebConferencingService implements Startable {
       Node recordingsFolder = getRecordingsFolder(rootNode);
       Node fileRecorded = recordingsFolder.getNode(fileName);
 
-      String previewUrl = buildDocumentPreviewUrl(((NodeImpl) fileRecorded).getIdentifier());
+      String previewUrl = buildDocumentPreviewUrl(((NodeImpl) fileRecorded).getIdentifier(), fileRecorded.getPath());
       LOG.info("filename {} for user {}, with type {}, generate shortlink={}",fileRecorded.getPath(),identity,type,previewUrl);
       return previewUrl;
 
@@ -5237,7 +5238,8 @@ public class WebConferencingService implements Startable {
     Date rangeEnd = to == null ? null : new Date(to.getTime() + recordingGraceHours * 3600000L);
     try {
       List<RecordingInfo> recordings = recordingStorage.findRecordings(viewerIdentity, call.getId(), spaceGroupId, from, rangeEnd);
-      recordings.forEach(recording -> recording.setPreviewUrl(buildDocumentPreviewUrl(recording.getDocumentId())));
+      recordings.forEach(recording -> recording.setPreviewUrl(buildDocumentPreviewUrl(recording.getDocumentId(),
+                                                                                         recording.getPath())));
       return recordings;
     } catch (RepositoryException e) {
       throw new IllegalStateException(RECORDINGS_STORAGE_ERROR, e);
@@ -5354,19 +5356,53 @@ public class WebConferencingService implements Startable {
   }
 
   /**
-   * Builds the link opening a document in the Documents preview.
+   * Builds the link opening a document in the Documents preview, on the page of
+   * the folder holding it: a space's Documents for a file in a space's drive,
+   * as the Documents app's own links do, the current site's Documents otherwise.
    *
    * @param documentId the JCR identifier of the document
+   * @param documentPath the JCR path of the document, or <code>null</code>
+   *          when unknown
    * @return the preview link
    */
-  protected String buildDocumentPreviewUrl(String documentId) {
-    return new StringBuilder(CommonsUtils.getCurrentDomain()).append("/")
-                                                             .append(LinkProvider.getPortalName(null))
-                                                             .append("/")
-                                                             .append(CommonsUtils.getCurrentPortalOwner())
-                                                             .append("/documents?documentPreviewId=")
-                                                             .append(documentId)
-                                                             .toString();
+  protected String buildDocumentPreviewUrl(String documentId, String documentPath) {
+    StringBuilder url = new StringBuilder(CommonsUtils.getCurrentDomain()).append("/")
+                                                                          .append(LinkProvider.getPortalName(null))
+                                                                          .append("/");
+    String spaceFolderPage = getSpaceFolderPage(documentPath);
+    if (spaceFolderPage == null) {
+      url.append(CommonsUtils.getCurrentPortalOwner()).append("/documents");
+    } else {
+      url.append(spaceFolderPage);
+    }
+    return url.append("?documentPreviewId=").append(documentId).toString();
+  }
+
+  /**
+   * Gets the page, relative to the portal, of the space's Documents folder
+   * holding a file: <code>g/:spaces:&lt;group&gt;/&lt;group&gt;/documents[/&lt;folder&gt;...]</code>
+   * for a file under <code>&lt;groups path&gt;/spaces/&lt;group&gt;/Documents/</code>.
+   *
+   * @param documentPath the JCR path of the file, or <code>null</code>
+   * @return the page, or <code>null</code> when the file is not in a space's
+   *         Documents
+   */
+  protected String getSpaceFolderPage(String documentPath) {
+    String spacesPath = nodeCreator.getJcrPath(CMS_GROUPS_PATH) + "/spaces/";
+    if (documentPath == null || !documentPath.startsWith(spacesPath)) {
+      return null;
+    }
+    // <group>/Documents/[<folder>/...]<file>
+    String[] segments = documentPath.substring(spacesPath.length()).split("/");
+    if (segments.length < 3 || !"Documents".equals(segments[1])) {
+      return null;
+    }
+    String group = encodePathSegment(segments[0]);
+    StringBuilder page = new StringBuilder("g/:spaces:").append(group).append("/").append(group).append("/documents");
+    for (int i = 2; i < segments.length - 1; i++) {
+      page.append("/").append(encodePathSegment(segments[i]));
+    }
+    return page.toString();
   }
 
   /**
@@ -5478,4 +5514,9 @@ public class WebConferencingService implements Startable {
     SettingValue<?> settingValue = settingService.get(Context.GLOBAL, Scope.SPACE.id(spaceId), VIDEO_CONFERENCE_IS_ENABLED);
     return settingValue == null || Boolean.parseBoolean(settingValue.getValue().toString());
   }
+
+  private static String encodePathSegment(String segment) {
+    return URLEncoder.encode(segment, StandardCharsets.UTF_8).replace("+", "%20");
+  }
+
 }
