@@ -217,10 +217,12 @@ class WebConferencingServiceRecordingsTest {
     when(repositoryService.getCurrentRepository()).thenReturn(repository);
     when(repository.getConfiguration().getDefaultWorkspaceName()).thenReturn("collaboration");
     SessionProvider sessionProvider = mock(SessionProvider.class);
-    Session session = mock(Session.class);
+    // the user's session provider opens an ExtendedSession (EXO-94128)
+    Session session = mock(org.exoplatform.services.jcr.core.ExtendedSession.class);
     when(sessionProviders.getSystemSessionProvider(null)).thenReturn(sessionProvider);
-    when(sessionProviders.getSessionProvider(any())).thenReturn(sessionProvider);
     when(sessionProvider.getSession("collaboration", repository)).thenReturn(session);
+    // a member's recording is written with a session opened for that user (EXO-94128)
+    when(repository.login("collaboration")).thenReturn(session);
     when(nodeCreator.getJcrPath("groupsPath")).thenReturn("/Groups");
     Node spaceRoot = mock(Node.class);
     Node documents = mock(Node.class);
