@@ -5289,7 +5289,8 @@ public class WebConferencingService implements Startable {
   /**
    * Tells whether a user may replace the stored call of an ID: there is none, it is in an erroneous state (a record
    * with a wrong owner or settings, which the creation removes), or the user is on it as a member, as
-   * {@link #isOnCallAsMember(CallInfo, String)} tells: a guest of the call does not replace it. A call that the
+   * {@link #isOnCallAsMember(CallInfo, String)} tells, and may change it, as {@link #canChangeCall(CallInfo, String)} tells: a
+   * guest of the call does not replace it, nor does an attendee of an event's call who may not change it. A call that the
    * store fails to read is replaced only when the caller says so: the creation of a call of the same ID reads it
    * again and removes nothing it cannot read, while the replacement of a group's previous call removes it.
    *
@@ -5312,7 +5313,8 @@ public class WebConferencingService implements Startable {
     } catch (IdentityStateException e) {
       throw new StorageException("Error reading call " + callId, e);
     }
-    return existing == null || (userId != null && isOnCallAsMember(existing, userId));
+    return existing == null
+        || (userId != null && isOnCallAsMember(existing, userId) && canChangeCall(existing, userId));
   }
 
   /**

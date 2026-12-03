@@ -224,6 +224,20 @@ class WebConferencingServiceCallRightsTest {
   }
 
   @Test
+  void testCallOfASpaceEventIsNotReplacedByAMemberWhoMayNotChangeIt() throws Exception {
+    asUser("mary");
+    Space space = salesTeamHostingTheEvent();
+    when(spaceService.isMember(space, "mary")).thenReturn(true);
+    doReturn(callOf("c1", group(OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "paul"))).when(webConferencing)
+                                                                                                 .findCallById("c1", true);
+
+    assertThrows(CallConflictException.class, () -> createOneToOneCall("c1"));
+
+    verify(webConferencing, never()).invalidateCall(anyString(), anyBoolean());
+    verify(webConferencing, never()).deleteCall(anyString());
+  }
+
+  @Test
   void testOneToOneCallRecordIsNotReplacedByAGuestOfIt() throws Exception {
     asUser("eve");
     CallInfo call = oneToOne("c1");
