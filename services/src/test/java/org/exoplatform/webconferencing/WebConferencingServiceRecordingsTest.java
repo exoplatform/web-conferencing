@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -432,7 +433,7 @@ class WebConferencingServiceRecordingsTest {
       commonsUtils.when(CommonsUtils::getCurrentPortalOwner).thenReturn("dw");
       linkProvider.when(() -> LinkProvider.getPortalName(null)).thenReturn("portal");
 
-      assertEquals("https://host/portal/g/:spaces:sales/sales/documents/recordings?documentPreviewId=doc1",
+      assertEquals("https://host/portal/g/:spaces:sales/documents/recordings?documentPreviewId=doc1",
                    service.buildDocumentPreviewUrl("doc1", "/Groups/spaces/sales/Documents/recordings/r.mp4"));
       assertEquals("https://host/portal/dw/documents?documentPreviewId=doc2",
                    service.buildDocumentPreviewUrl("doc2", "/Users/j___/jo___/joe/Private/recordings/r.mp4"));
@@ -447,18 +448,19 @@ class WebConferencingServiceRecordingsTest {
   void aSpaceFileOpensOnItsSpaceFolderPage() {
     when(nodeCreator.getJcrPath("groupsPath")).thenReturn("/Groups");
 
-    assertEquals("g/:spaces:sales/sales/documents/recordings",
+    assertEquals("g/:spaces:sales/documents/recordings",
                  service.getSpaceFolderPage("/Groups/spaces/sales/Documents/recordings/r.mp4"));
-    assertEquals("g/:spaces:sales/sales/documents",
+    assertEquals("g/:spaces:sales/documents",
                  service.getSpaceFolderPage("/Groups/spaces/sales/Documents/r.mp4"));
-    assertEquals("g/:spaces:sales/sales/documents/my%20calls",
+    assertEquals("g/:spaces:sales/documents/my%20calls",
                  service.getSpaceFolderPage("/Groups/spaces/sales/Documents/my calls/r.mp4"));
-    // a renamed space keeps its group, its pages take its pretty name
-    Space renamed = mock(Space.class);
-    when(renamed.getPrettyName()).thenReturn("sales_team");
-    when(spaceService.getSpaceByGroupId("/spaces/sales_old")).thenReturn(renamed);
-    assertEquals("g/:spaces:sales_old/sales_team/documents/recordings",
-                 service.getSpaceFolderPage("/Groups/spaces/sales_old/Documents/recordings/r.mp4"));
+    // a space named like a global page: the link names no pretty name, only the group
+    assertEquals("g/:spaces:news/documents/recordings",
+                 service.getSpaceFolderPage("/Groups/spaces/news/Documents/recordings/r.mp4"));
+    // Documents names the folder "50% done" node "50%25 done" and decodes the URL segment to it
+    assertEquals("g/:spaces:sales/documents/50%25%20done",
+                 service.getSpaceFolderPage("/Groups/spaces/sales/Documents/50%25 done/r.mp4"));
+    verifyNoInteractions(spaceService);
     assertNull(service.getSpaceFolderPage("/Users/j___/jo___/joe/Private/recordings/r.mp4"));
     assertNull(service.getSpaceFolderPage("/Groups/spaces/sales/ApplicationData/r.mp4"));
     assertNull(service.getSpaceFolderPage("/Groups/spaces/sales"));

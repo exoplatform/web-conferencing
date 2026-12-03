@@ -5361,7 +5361,8 @@ public class WebConferencingService implements Startable {
   /**
    * Builds the link opening a document in the Documents preview, on the page of
    * the folder holding it: a space's Documents for a file in a space's drive,
-   * as the Documents app's own links do, the current site's Documents otherwise.
+   * as the Documents app's own links do, the meta portal's Documents otherwise,
+   * outside a portal page request.
    *
    * @param documentId the JCR identifier of the document
    * @param documentPath the JCR path of the document, or <code>null</code>
@@ -5383,8 +5384,11 @@ public class WebConferencingService implements Startable {
 
   /**
    * Gets the page, relative to the portal, of the space's Documents folder
-   * holding a file: <code>g/:spaces:&lt;group&gt;/&lt;pretty name&gt;/documents[/&lt;folder&gt;...]</code>
-   * for a file under <code>&lt;groups path&gt;/spaces/&lt;group&gt;/Documents/</code>.
+   * holding a file: <code>g/:spaces:&lt;group&gt;/documents[/&lt;folder&gt;...]</code>
+   * for a file under <code>&lt;groups path&gt;/spaces/&lt;group&gt;/Documents/</code>,
+   * the shape of the Documents app's own folder links. A folder segment is the
+   * JCR node name, where Documents writes <code>%</code> as <code>%25</code>
+   * and reads it back the same way from the URL.
    *
    * @param documentPath the JCR path of the file, or <code>null</code>
    * @return the page, or <code>null</code> when the file is not in a space's
@@ -5400,15 +5404,9 @@ public class WebConferencingService implements Startable {
     if (segments.length < 3 || !SPACE_DOCUMENTS_FOLDER.equals(segments[1])) {
       return null;
     }
-    // a renamed space keeps its group but its pages take its pretty name
-    Space space = spaceService.getSpaceByGroupId("/spaces/" + segments[0]);
-    String prettyName = space == null ? segments[0] : space.getPrettyName();
-    StringBuilder page = new StringBuilder("g/:spaces:").append(encodePathSegment(segments[0]))
-                                                        .append("/")
-                                                        .append(encodePathSegment(prettyName))
-                                                        .append("/documents");
+    StringBuilder page = new StringBuilder("g/:spaces:").append(encodePathSegment(segments[0])).append("/documents");
     for (int i = 2; i < segments.length - 1; i++) {
-      page.append("/").append(encodePathSegment(segments[i]));
+      page.append("/").append(encodePathSegment(segments[i].replace("%25", "%")));
     }
     return page.toString();
   }
