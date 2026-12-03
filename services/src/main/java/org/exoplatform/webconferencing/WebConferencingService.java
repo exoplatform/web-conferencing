@@ -941,12 +941,12 @@ public class WebConferencingService implements Startable {
     }
     long hostId = Long.parseLong(host.getId());
     long userId = Long.parseLong(user.getId());
-    return eventCallRightsPlugins().stream().anyMatch(plugin -> canCreateEventIn(plugin, hostId, userId));
+    return canCreateEventIn(eventCalendarRights(), hostId, userId);
   }
 
-  private boolean canCreateEventIn(EventCallRightsPlugin plugin, long hostId, long userId) {
+  private boolean canCreateEventIn(EventCalendarRights rights, long hostId, long userId) {
     try {
-      return plugin.canCreateEventIn(hostId, userId);
+      return rights.canCreateEventIn(hostId, userId);
     } catch (RuntimeException e) {
       LOG.warn("Cannot read whether identity {} may create events of identity {}, read as not", userId, hostId, e);
       return false;
@@ -954,40 +954,39 @@ public class WebConferencingService implements Startable {
   }
 
   /**
-   * Gets the rights over the events of a calendar that the add-ons own, found in the container each time: their
-   * Spring contexts start after this service. The lookup is by type and plural, as several add-ons may contribute one.
+   * Gets the rights over the events of the calendar add-on, found in the container each time: its Spring context
+   * starts after this service, and it may not be installed.
    *
-   * @return the contributed plugins, empty when none is installed, never <code>null</code>
+   * @return the calendar add-on's rights, {@link EventCalendarRights#NONE} when it is not installed or cannot be
+   *         found, never <code>null</code>
    */
-  List<EventCallRightsPlugin> eventCallRightsPlugins() {
+  EventCalendarRights eventCalendarRights() {
     try {
-      List<EventCallRightsPlugin> plugins = ExoContainerContext.getCurrentContainer()
-                                                               .getComponentInstancesOfType(EventCallRightsPlugin.class);
-      return plugins == null ? Collections.emptyList() : plugins;
+      EventCalendarRights rights = ExoContainerContext.getCurrentContainer().getComponentInstanceOfType(EventCalendarRights.class);
+      return rights == null ? EventCalendarRights.NONE : rights;
     } catch (RuntimeException e) {
-      LOG.warn("Could not read the event call rights plugins, read as none", e);
-      return Collections.emptyList();
+      LOG.warn("Could not read the calendar add-on's rights over the events, read as none", e);
+      return EventCalendarRights.NONE;
     }
   }
 
   /**
-   * Tells whether an event, as one add-on knows it, holds a call: one of the web conferences that add-on gives the
-   * event links to it. A link is the call's when a provider reads the call's id out of it
+   * Tells whether an event holds a call: one of the web conferences the calendar add-on gives the event links to it. A link is the call's when a provider reads the call's id out of it
    * ({@link CallProvider#findCallId(String)}); a link no provider reads names the call as its last path segment or as
    * the whole value of one of its query parameters.
    *
-   * @param plugin the plugin of the add-on owning the event
+   * @param rights the calendar add-on's rights
    * @param eventId the event id
    * @param callId the call id
    * @return <code>true</code> if one of the event's web conferences links to the call
    */
-  private boolean eventHoldsCall(EventCallRightsPlugin plugin, long eventId, String callId) {
-    return eventConferenceUrls(plugin, eventId).stream().anyMatch(url -> linksToCall(url, callId));
+  private boolean eventHoldsCall(EventCalendarRights rights, long eventId, String callId) {
+    return eventConferenceUrls(rights, eventId).stream().anyMatch(url -> linksToCall(url, callId));
   }
 
-  private List<String> eventConferenceUrls(EventCallRightsPlugin plugin, long eventId) {
+  private List<String> eventConferenceUrls(EventCalendarRights rights, long eventId) {
     try {
-      List<String> urls = plugin.eventConferenceUrls(eventId);
+      List<String> urls = rights.eventConferenceUrls(eventId);
       return urls == null ? Collections.emptyList() : urls;
     } catch (RuntimeException e) {
       LOG.warn("Cannot read the web conferences of event {}", eventId, e);
@@ -1098,10 +1097,9 @@ public class WebConferencingService implements Startable {
   }
 
   /**
-   * Tells whether an add-on lets a user edit an event of a calendar of the host, a user or a space: the creator of the
-   * event and the attendees it lets update it may, as well as whoever may edit its calendar. For an existing call, the
-   * same add-on must also give the event a web conference linking to that call: each add-on answers for its own events
-   * only, whose ids another add-on may use for other events.
+   * Tells whether the calendar add-on lets a user edit an event of a calendar of the host, a user or a space: the
+   * creator of the event and the attendees it lets update it may, as well as whoever may edit its calendar. For an
+   * existing call, the add-on must also give the event a web conference linking to that call.
    */
   private boolean canEditEventHoldingCall(Identity host, long eventId, String userName, String callId) {
     if (host.getId() == null) {
@@ -1113,14 +1111,13 @@ public class WebConferencingService implements Startable {
     }
     long hostId = Long.parseLong(host.getId());
     long userId = Long.parseLong(user.getId());
-    return eventCallRightsPlugins().stream()
-                                   .anyMatch(plugin -> canUpdateEvent(plugin, eventId, hostId, userId)
-                                       && (callId == null || eventHoldsCall(plugin, eventId, callId)));
+    EventCalendarRights rights = eventCalendarRights();
+    return canUpdateEvent(rights, eventId, hostId, userId) && (callId == null || eventHoldsCall(rights, eventId, callId));
   }
 
-  private boolean canUpdateEvent(EventCallRightsPlugin plugin, long eventId, long hostId, long userId) {
+  private boolean canUpdateEvent(EventCalendarRights rights, long eventId, long hostId, long userId) {
     try {
-      return plugin.canUpdateEvent(eventId, hostId, userId);
+      return rights.canUpdateEvent(eventId, hostId, userId);
     } catch (RuntimeException e) {
       LOG.warn("Cannot read whether identity {} may edit event {}, read as not", userId, eventId, e);
       return false;

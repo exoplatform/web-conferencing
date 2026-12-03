@@ -63,7 +63,7 @@ class WebConferencingServiceSpaceEventAccessTest {
     spaceService = mock(SpaceService.class);
     ReflectionTestUtils.setField(webConferencing, "socialIdentityManager", identityManager);
     ReflectionTestUtils.setField(webConferencing, "spaceService", spaceService);
-    doReturn(List.of()).when(webConferencing).eventCallRightsPlugins();
+    doReturn(EventCalendarRights.NONE).when(webConferencing).eventCalendarRights();
     doReturn("call1").when(webConferencing).findLastSpaceEventCallId(HOST_ID);
     doReturn(new UserInfo("mary", "Mary", "Smith")).when(webConferencing).userInfo("mary");
     doReturn(new UserInfo("paul", "Paul", "Jones")).when(webConferencing).userInfo("paul");

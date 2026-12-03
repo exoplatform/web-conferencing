@@ -109,6 +109,12 @@
       <artifactId>documents-api</artifactId>
       <scope>provided</scope>
     </dependency>
+    <!-- Agenda API (who may create the events of a user's calendar, who may edit an event, an event's conferences); optional at runtime -->
+    <dependency>
+      <groupId>org.exoplatform.agenda</groupId>
+      <artifactId>agenda-api</artifactId>
+      <scope>provided</scope>
+    </dependency>
   </dependencies>
   <build>
     <resources>

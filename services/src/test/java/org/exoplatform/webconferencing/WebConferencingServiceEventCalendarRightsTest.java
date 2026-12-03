@@ -45,12 +45,12 @@ import org.exoplatform.social.core.identity.model.Identity;
 import org.exoplatform.social.core.manager.IdentityManager;
 
 /**
- * The rights the call of an event takes from its agenda event come from the {@link EventCallRightsPlugin} the
- * add-ons contribute: none gives the calendar rule only, any one of several that grants is enough, each answering for
- * its own events, a failing one read as refusing, and an event holds a call when a provider reads the call's id out of
- * one of its links, or, for a link no provider reads, when the link names that id as a whole token.
+ * The rights the call of an event takes from its agenda event come from the {@link EventCalendarRights} the calendar
+ * add-on's bean gives: none gives the host's rule only, a failing one is read as refusing, the edit right and the
+ * event's links come from the same answer, and an event holds a call when a provider reads the call's id out of one of
+ * its links, or, for a link no provider reads, when the link names that id as a whole token.
  */
-class WebConferencingServiceEventCallPluginTest {
+class WebConferencingServiceEventCalendarRightsTest {
 
   private static final String    OWNER_ID = "5";
 
@@ -58,7 +58,7 @@ class WebConferencingServiceEventCallPluginTest {
 
   private IdentityManager        identityManager;
 
-  private EventCallRightsPlugin  plugin;
+  private EventCalendarRights    rights;
 
   private ExoContainer           container;
 
@@ -66,7 +66,7 @@ class WebConferencingServiceEventCallPluginTest {
   void setUp() {
     webConferencing = mock(WebConferencingService.class, CALLS_REAL_METHODS);
     identityManager = mock(IdentityManager.class);
-    plugin = mock(EventCallRightsPlugin.class);
+    rights = mock(EventCalendarRights.class);
     container = mock(ExoContainer.class);
     ReflectionTestUtils.setField(webConferencing, "socialIdentityManager", identityManager);
     ReflectionTestUtils.setField(webConferencing, "providers", new ConcurrentHashMap<String, CallProvider>());
@@ -76,7 +76,7 @@ class WebConferencingServiceEventCallPluginTest {
     Identity eve = new Identity("organization", "eve");
     eve.setId("8");
     when(identityManager.getOrCreateUserIdentity("eve")).thenReturn(eve);
-    when(plugin.canUpdateEvent(42L, 5L, 8L)).thenReturn(true);
+    when(rights.canUpdateEvent(42L, 5L, 8L)).thenReturn(true);
   }
 
   @AfterEach
@@ -85,90 +85,73 @@ class WebConferencingServiceEventCallPluginTest {
   }
 
   @Test
-  void testNoPluginInTheContainerLeavesNobody() {
+  void testNoRightsInTheContainerLeavesTheHostOnly() {
     ExoContainerContext.setCurrentContainer(container);
-    when(container.getComponentInstancesOfType(EventCallRightsPlugin.class)).thenReturn(List.of());
+    when(container.getComponentInstanceOfType(EventCalendarRights.class)).thenReturn(null);
 
-    assertTrue(webConferencing.eventCallRightsPlugins().isEmpty());
+    assertSame(EventCalendarRights.NONE, webConferencing.eventCalendarRights());
+    assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
+    assertFalse(webConferencing.canChangeCall(eventCall(), "eve", null));
+  }
+
+  @Test
+  void testRightsOfTheContainerAreFoundEachTimeAndGiveTheirAnswer() {
+    ExoContainerContext.setCurrentContainer(container);
+    when(container.getComponentInstanceOfType(EventCalendarRights.class)).thenReturn(null);
+    assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
+    when(rights.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
+    when(container.getComponentInstanceOfType(EventCalendarRights.class)).thenReturn(rights);
+
+    assertSame(rights, webConferencing.eventCalendarRights());
+    assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"));
+  }
+
+  @Test
+  void testFailureOfTheLookupIsReadAsNoRights() {
+    ExoContainerContext.setCurrentContainer(container);
+    when(container.getComponentInstanceOfType(EventCalendarRights.class)).thenThrow(new IllegalStateException("broken"));
+
+    assertSame(EventCalendarRights.NONE, webConferencing.eventCalendarRights());
     assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
   }
 
   @Test
-  void testPluginOfTheContainerIsFoundEachTimeAndGivesItsRights() {
-    ExoContainerContext.setCurrentContainer(container);
-    when(container.getComponentInstancesOfType(EventCallRightsPlugin.class)).thenReturn(List.of());
-    assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
-    when(container.getComponentInstancesOfType(EventCallRightsPlugin.class)).thenReturn(List.of(plugin));
-
-    assertSame(plugin, webConferencing.eventCallRightsPlugins().get(0));
-    assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"));
-  }
-
-  @Test
-  void testEveryPluginOfTheContainerIsFound() {
-    EventCallRightsPlugin other = mock(EventCallRightsPlugin.class);
-    ExoContainerContext.setCurrentContainer(container);
-    when(container.getComponentInstancesOfType(EventCallRightsPlugin.class)).thenReturn(List.of(other, plugin));
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
-
-    assertEquals(List.of(other, plugin), webConferencing.eventCallRightsPlugins());
-    assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"));
-  }
-
-  @Test
-  void testFailureOfTheLookupIsReadAsNoPlugin() {
-    ExoContainerContext.setCurrentContainer(container);
-    when(container.getComponentInstancesOfType(EventCallRightsPlugin.class)).thenThrow(new IllegalStateException("broken"));
-
-    assertTrue(webConferencing.eventCallRightsPlugins().isEmpty());
-  }
-
-  @Test
-  void testOneOfSeveralPluginsThatGrantsIsEnough() {
-    EventCallRightsPlugin refusing = mock(EventCallRightsPlugin.class);
-    when(refusing.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
-    doReturn(List.of(refusing, plugin)).when(webConferencing).eventCallRightsPlugins();
-
-    assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"));
-  }
-
-  @Test
-  void testEventRightAndLinksAreReadFromTheSamePlugin() {
-    EventCallRightsPlugin other = mock(EventCallRightsPlugin.class);
-    // the plugin lets eve edit its event 42, whose link names another call; another add-on's event 42 links to the call
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c2"));
-    when(other.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
-    doReturn(List.of(plugin, other)).when(webConferencing).eventCallRightsPlugins();
+  void testEditRightWithoutALinkToTheCallRefuses() {
+    when(rights.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c2"));
+    doReturn(rights).when(webConferencing).eventCalendarRights();
 
     assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
   }
 
   @Test
-  void testFailureOfOnePluginReadingTheEditRightLeavesTheOthersAnswer() {
-    EventCallRightsPlugin broken = mock(EventCallRightsPlugin.class);
-    when(broken.canUpdateEvent(42L, 5L, 8L)).thenThrow(new IllegalStateException("broken"));
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
-    doReturn(List.of(broken, plugin)).when(webConferencing).eventCallRightsPlugins();
+  void testFailureOfTheEditRightReadingIsReadAsRefusing() {
+    when(rights.canUpdateEvent(42L, 5L, 8L)).thenThrow(new IllegalStateException("broken"));
+    when(rights.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
+    doReturn(rights).when(webConferencing).eventCalendarRights();
 
-    assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"));
+    assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
   }
 
   @Test
-  void testFailureOfOnePluginReadingTheCalendarRightLeavesTheOthersAnswer() {
-    EventCallRightsPlugin broken = mock(EventCallRightsPlugin.class);
-    when(broken.canCreateEventIn(5L, 8L)).thenThrow(new IllegalStateException("broken"));
-    when(plugin.canCreateEventIn(5L, 8L)).thenReturn(true);
-    doReturn(List.of(broken, plugin)).when(webConferencing).eventCallRightsPlugins();
+  void testFailureOfTheCalendarRightReadingIsReadAsRefusing() {
+    when(rights.canCreateEventIn(5L, 8L)).thenThrow(new IllegalStateException("broken"));
+    doReturn(rights).when(webConferencing).eventCalendarRights();
+
+    assertFalse(webConferencing.canChangeCall(eventCall(), "eve", null));
+  }
+
+  @Test
+  void testCalendarRightOfTheOwnersCalendarsLetsTheUserChangeTheCall() {
+    when(rights.canCreateEventIn(5L, 8L)).thenReturn(true);
+    doReturn(rights).when(webConferencing).eventCalendarRights();
 
     assertTrue(webConferencing.canChangeCall(eventCall(), "eve", null));
   }
 
   @Test
   void testEventHoldsTheCallAProviderReadsOutOfItsLink() {
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://pexip.example/webapp/m/room-c1"));
-    doReturn(List.of(plugin)).when(webConferencing).eventCallRightsPlugins();
+    when(rights.eventConferenceUrls(42L)).thenReturn(List.of("https://pexip.example/webapp/m/room-c1"));
+    doReturn(rights).when(webConferencing).eventCalendarRights();
     provider("pexip", true, "c1");
 
     assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"));
@@ -176,8 +159,8 @@ class WebConferencingServiceEventCallPluginTest {
 
   @Test
   void testEventDoesNotHoldTheCallWhenAProviderReadsAnotherIdOutOfItsLink() {
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
-    doReturn(List.of(plugin)).when(webConferencing).eventCallRightsPlugins();
+    when(rights.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
+    doReturn(rights).when(webConferencing).eventCalendarRights();
     provider("jitsi", true, "c2");
 
     assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
@@ -185,8 +168,8 @@ class WebConferencingServiceEventCallPluginTest {
 
   @Test
   void testInactiveProviderIsNotAskedAndTheLinkFallsBackToTheTokenRule() {
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
-    doReturn(List.of(plugin)).when(webConferencing).eventCallRightsPlugins();
+    when(rights.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
+    doReturn(rights).when(webConferencing).eventCalendarRights();
     CallProvider inactive = provider("jitsi", false, "c2");
 
     assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"));
@@ -195,37 +178,37 @@ class WebConferencingServiceEventCallPluginTest {
 
   @Test
   void testEventHoldsTheCallItsLinkNamesWhenNoProviderReadsIt() {
-    doReturn(List.of(plugin)).when(webConferencing).eventCallRightsPlugins();
+    doReturn(rights).when(webConferencing).eventCalendarRights();
     provider("jitsi", true, null);
-    when(plugin.eventConferenceUrls(42L)).thenReturn(List.of("https://meet.example/other", "https://site/jitsi/meet/c1?inviteId=x"));
+    when(rights.eventConferenceUrls(42L)).thenReturn(List.of("https://meet.example/other", "https://site/jitsi/meet/c1?inviteId=x"));
 
     assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"));
     for (String url : List.of("https://pexip.example/m?conference=c1",
                               "https://pexip.example/m?conference=c1?inviteId=abc",
                               "https://pexip.example/m?conference=c1&x=1")) {
-      when(plugin.eventConferenceUrls(42L)).thenReturn(List.of(url));
+      when(rights.eventConferenceUrls(42L)).thenReturn(List.of(url));
       assertTrue(webConferencing.canChangeCall(eventCall(), "eve", "42"), url);
     }
   }
 
   @Test
   void testEventDoesNotHoldTheCallWhoseIdIsOnlyPartOfWhatItsLinkNames() {
-    doReturn(List.of(plugin)).when(webConferencing).eventCallRightsPlugins();
+    doReturn(rights).when(webConferencing).eventCalendarRights();
     for (String url : List.of("https://pexip.example/m?conference=c1x",
                               "https://site/jitsi/meet/c1x",
                               "https://site/jitsi/meet/c1/more",
                               "https://site/jitsi/meet/xc1")) {
-      when(plugin.eventConferenceUrls(42L)).thenReturn(List.of(url));
+      when(rights.eventConferenceUrls(42L)).thenReturn(List.of(url));
       assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"), url);
     }
-    when(plugin.eventConferenceUrls(42L)).thenReturn(Arrays.asList(null, ""));
+    when(rights.eventConferenceUrls(42L)).thenReturn(Arrays.asList(null, ""));
     assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
   }
 
   @Test
-  void testFailureOfThePluginReadingTheLinksIsReadAsNotHoldingTheCall() {
-    doReturn(List.of(plugin)).when(webConferencing).eventCallRightsPlugins();
-    when(plugin.eventConferenceUrls(42L)).thenThrow(new IllegalStateException("broken"));
+  void testFailureOfTheRightsReadingTheLinksIsReadAsNotHoldingTheCall() {
+    doReturn(rights).when(webConferencing).eventCalendarRights();
+    when(rights.eventConferenceUrls(42L)).thenThrow(new IllegalStateException("broken"));
 
     assertFalse(webConferencing.canChangeCall(eventCall(), "eve", "42"));
   }

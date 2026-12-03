@@ -81,7 +81,7 @@ class WebConferencingServiceCallRightsTest {
 
   private ParticipantDAO         participantsStorage;
 
-  private EventCallRightsPlugin   eventCalendarRights;
+  private EventCalendarRights   eventCalendarRights;
 
   @BeforeEach
   void setUp() {
@@ -89,12 +89,12 @@ class WebConferencingServiceCallRightsTest {
     identityManager = mock(IdentityManager.class);
     spaceService = mock(SpaceService.class);
     originsStorage = mock(OriginDAO.class);
-    eventCalendarRights = mock(EventCallRightsPlugin.class);
+    eventCalendarRights = mock(EventCalendarRights.class);
     ReflectionTestUtils.setField(webConferencing, "socialIdentityManager", identityManager);
     ReflectionTestUtils.setField(webConferencing, "spaceService", spaceService);
     ReflectionTestUtils.setField(webConferencing, "originsStorage", originsStorage);
     ReflectionTestUtils.setField(webConferencing, "providers", new ConcurrentHashMap<String, CallProvider>());
-    doReturn(List.of(eventCalendarRights)).when(webConferencing).eventCallRightsPlugins();
+    doReturn(eventCalendarRights).when(webConferencing).eventCalendarRights();
     participantsStorage = mock(ParticipantDAO.class);
     ReflectionTestUtils.setField(webConferencing, "participantsStorage", participantsStorage);
   }

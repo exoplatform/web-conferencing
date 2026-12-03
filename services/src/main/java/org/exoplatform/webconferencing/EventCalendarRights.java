@@ -21,17 +21,29 @@ package org.exoplatform.webconferencing;
 import java.util.List;
 
 /**
- * The rights over the events of a calendar that the call of an event follows, a personal or a space event, given by
- * the add-on that owns the calendar. An add-on contributes one by declaring a Spring bean of a class that carries
- * <code>@Service</code> and implements this interface: the web conferencing service finds the beans of the container
- * by this type each time it needs them. With none contributed, the call of an event follows its host only. Each
- * add-on answers for its own events: the right to edit an event and the links of its web conferences are read from the
- * same plugin, so another add-on's event with the same id gives nothing.
- * <p>
- * The interface itself must not carry <code>@Service</code>: the bridge would then register the first contributor under
- * the interface and skip every other.
+ * The rights over the events of a calendar that the call of an event, a personal or a space event, follows, read from
+ * the calendar add-on (the agenda) when it is installed. The service names no type of that add-on: it loads without
+ * it, and then gets {@link #NONE}, which leaves the call of an event to its host.
  */
-public interface EventCallRightsPlugin {
+public interface EventCalendarRights {
+
+  /** The rights when the calendar add-on is not installed: nobody. */
+  EventCalendarRights NONE = new EventCalendarRights() {
+    @Override
+    public boolean canCreateEventIn(long ownerIdentityId, long userIdentityId) {
+      return false;
+    }
+
+    @Override
+    public boolean canUpdateEvent(long eventId, long ownerIdentityId, long userIdentityId) {
+      return false;
+    }
+
+    @Override
+    public List<String> eventConferenceUrls(long eventId) {
+      return List.of();
+    }
+  };
 
   /**
    * Tells whether a user may create events in one of the calendars of an owner. It is asked only for a personal
