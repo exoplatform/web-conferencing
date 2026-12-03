@@ -49,17 +49,16 @@ import org.cometd.bayeux.server.ServerMessage;
 import org.cometd.bayeux.server.ServerSession;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mortbay.cometd.continuation.EXoContinuationBayeux;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import org.exoplatform.container.ExoContainer;
 import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityRegistry;
-import org.exoplatform.webconferencing.dao.ParticipantDAO;
 import org.exoplatform.webconferencing.CallInfo;
 import org.exoplatform.webconferencing.GroupInfo;
 import org.exoplatform.webconferencing.GuestInfo;
@@ -68,6 +67,7 @@ import org.exoplatform.webconferencing.InvalidCallException;
 import org.exoplatform.webconferencing.UserInfo;
 import org.exoplatform.webconferencing.WebConferencingService;
 import org.exoplatform.webconferencing.client.ErrorInfo;
+import org.exoplatform.webconferencing.dao.ParticipantDAO;
 import org.exoplatform.webconferencing.support.CallLog;
 import org.exoplatform.webconferencing.support.CallLogService;
 
@@ -197,6 +197,16 @@ public class CometdWebConferencingServiceTest {
 
     verify(caller).failure(UNAUTHORIZED);
     verify(webConferencing, never()).startCall(anyString(), anyString());
+  }
+
+  @Test
+  public void testJoinOfACallByAUserWhoIsNotOnItIsRefused() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "joined"), true);
+
+    verify(caller).failure(UNAUTHORIZED);
+    verify(webConferencing, never()).joinCall(anyString(), anyString(), anyString());
   }
 
   @Test
@@ -332,6 +342,17 @@ public class CometdWebConferencingServiceTest {
 
     verify(caller, never()).failure(UNAUTHORIZED);
     verify(caller).result(nullable(Object.class));
+  }
+
+  @Test
+  public void testGuestOfACallJoinsIt() throws Exception {
+    CallInfo call = callWithGuest(SESSION_USER);
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+
+    runCallCommand(SESSION_USER, "update", Map.of("state", "joined"), true);
+
+    verify(caller, never()).failure(UNAUTHORIZED);
+    verify(webConferencing).joinCall(eq(CALL_ID), eq(SESSION_USER), anyString());
   }
 
   @Test
@@ -656,9 +677,15 @@ public class CometdWebConferencingServiceTest {
   }
 
   private void runCallCommand(String userId, String command, Map<String, Object> extra) {
+    runCallCommand(userId, command, extra, false);
+  }
+
+  private void runCallCommand(String userId, String command, Map<String, Object> extra, boolean keepState) {
     when(exoBayeux.isSubscribed(userId, SESSION_ID)).thenReturn(true);
     Map<String, Object> arguments = callArguments(userId);
-    arguments.remove("state");
+    if (!keepState) {
+      arguments.remove("state");
+    }
     arguments.put("command", command);
     arguments.putAll(extra);
     cometdService.service.rcCalls(caller, arguments);

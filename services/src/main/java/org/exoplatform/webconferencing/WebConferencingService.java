@@ -5267,9 +5267,9 @@ public class WebConferencingService implements Startable {
   /**
    * Tells whether a user is on a call as more than a guest: as {@link #isOnCall(CallInfo, String)} tells, but not only
    * as a guest the call's invitation added. A guest joins and leaves the call; it sends none of the commands that
-   * start, stop, delete or change it, nor adds someone else to it. A participant is a guest when the call holds them as a guest or when their
-   * stored row says so: a platform user the invitation added is read back with the call as a user, and only the
-   * stored row tells them apart.
+   * start, stop, delete or change it, nor adds someone else to it. A participant is a guest when the call holds them
+   * as a guest or when their stored row says so: a platform user the invitation added is read back with the call as a
+   * user, and only the stored row tells them apart.
    *
    * @param call the call
    * @param userId the user id
