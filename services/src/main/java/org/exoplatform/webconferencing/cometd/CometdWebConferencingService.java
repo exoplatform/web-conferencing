@@ -167,6 +167,10 @@ public class CometdWebConferencingService implements Startable {
 
   /** The Constant COMMAND_ADD_GUEST. */
   public static final String             COMMAND_ADD_GUEST                     = "add_guest";
+  private static final String             KEY_STATE                             = "state";
+  private static final String             KEY_EVENT_ID                          = "eventId";
+  private static final String             KEY_GUEST_ID                          = "guestId";
+  private static final String             CONTAINER_ERROR                       = "Container error: ";
 
   /** The Constant COMMAND_UPDATE_INVITES. */
   public static final String             COMMAND_UPDATE_INVITES                = "update_invites";
@@ -1118,7 +1122,7 @@ public class CometdWebConferencingService implements Startable {
          */
         @Override
         void onContainerError(String error) {
-          LOG.error("Container error: " + error + " (" + containerName + ") for the end of a subscription to " + channelId);
+          LOG.error(CONTAINER_ERROR + error + " (" + containerName + ") for the end of a subscription to " + channelId);
         }
       }));
     }
@@ -1426,7 +1430,7 @@ public class CometdWebConferencingService implements Startable {
            */
           @Override
           void onContainerError(String error) {
-            LOG.warn("Container error: " + error + " (" + containerName + ") for subscription to " + channelId);
+            LOG.warn(CONTAINER_ERROR + error + " (" + containerName + ") for subscription to " + channelId);
             refuseCallSubscription(remote, channel, currentUserId);
           }
         });
@@ -1579,7 +1583,7 @@ public class CometdWebConferencingService implements Startable {
                */
               @Override
               void onContainerError(String error) {
-                LOG.error("Container error: " + error + " (" + containerName + ") for channel removal " + channelId);
+                LOG.error(CONTAINER_ERROR + error + " (" + containerName + ") for channel removal " + channelId);
               }
             }));
           } else {
@@ -2041,7 +2045,7 @@ public class CometdWebConferencingService implements Startable {
                                                                          spaceNames,
                                                                          startD,
                                                                          endD,
-                                                                         asEventId(info.get("eventId")));
+                                                                         asEventId(info.get(KEY_EVENT_ID)));
                               caller.result(asJSON(call));
                             } catch (CallInfoException e) {
                               // aka BAD_REQUEST - user did bad input, need to retry or reuse existing call
@@ -2067,7 +2071,7 @@ public class CometdWebConferencingService implements Startable {
                               caller.failure(ErrorInfo.serverError("Error updating call participants").asJSON());
                             }
                           } else {
-                            String state = asString(arguments.get("state"));
+                            String state = asString(arguments.get(KEY_STATE));
                             if (isValidArg(state)) {
                               try {
                                 if (isUpdatableState(state)) {
@@ -2128,7 +2132,7 @@ public class CometdWebConferencingService implements Startable {
                                                                        start,
                                                                        startD,
                                                                        endD,
-                                                                       asEventId(arguments.get("eventId")));
+                                                                       asEventId(arguments.get(KEY_EVENT_ID)));
                             caller.result(asJSON(call));
                           } catch (CallInfoException e) {
                             // aka BAD_REQUEST - user did bad input, need to retry or reuse existing call
@@ -2155,7 +2159,7 @@ public class CometdWebConferencingService implements Startable {
                           caller.failure(ErrorInfo.serverError("Error deleting call record").asJSON());
                         }
                       } else if (COMMAND_ADD_GUEST.equals(command)) {
-                        String guestId = asString(arguments.get("guestId"));
+                        String guestId = asString(arguments.get(KEY_GUEST_ID));
                         if (guestId != null) {
                           try {
                             CallInfo call = webConferencing.addGuest(id, guestId);
@@ -2241,7 +2245,7 @@ public class CometdWebConferencingService implements Startable {
          */
         @Override
         void onContainerError(String error) {
-          LOG.warn("Container error: " + error + " (" + containerName + ") for remote call of " + CALLS_CHANNEL_NAME);
+          LOG.warn(CONTAINER_ERROR + error + " (" + containerName + ") for remote call of " + CALLS_CHANNEL_NAME);
           caller.failure(ErrorInfo.clientError(error).asJSON());
         }
       });
@@ -2633,7 +2637,7 @@ public class CometdWebConferencingService implements Startable {
       }
       if (COMMAND_ADD_GUEST.equals(command)) {
         String inviteId = asString(arguments.get("inviteId"));
-        if (inviteId != null && userId.equals(asString(arguments.get("guestId"))) && service.checkInvite(callId, inviteId, userId)) {
+        if (inviteId != null && userId.equals(asString(arguments.get(KEY_GUEST_ID))) && service.checkInvite(callId, inviteId, userId)) {
           return CallCommandRight.ALLOWED;
         }
       }
@@ -2653,7 +2657,7 @@ public class CometdWebConferencingService implements Startable {
    * @return <code>true</code> if the command adds someone else as a guest
    */
   private boolean isGuestOfAnother(String command, Map<String, Object> arguments, String userId) {
-    return COMMAND_ADD_GUEST.equals(command) && !userId.equals(asString(arguments.get("guestId")));
+    return COMMAND_ADD_GUEST.equals(command) && !userId.equals(asString(arguments.get(KEY_GUEST_ID)));
   }
 
   /**
@@ -2667,7 +2671,7 @@ public class CometdWebConferencingService implements Startable {
     if (!COMMAND_UPDATE.equals(command)) {
       return false;
     }
-    String state = asString(arguments.get("state"));
+    String state = asString(arguments.get(KEY_STATE));
     return CallState.STARTED.equals(state) || CallState.STOPPED.equals(state);
   }
 
@@ -2681,9 +2685,9 @@ public class CometdWebConferencingService implements Startable {
    */
   private String eventIdOf(String command, Map<String, Object> arguments) {
     if (COMMAND_UPDATE.equals(command) && arguments.get("info") instanceof Map<?, ?> info) {
-      return asEventId(info.get("eventId"));
+      return asEventId(info.get(KEY_EVENT_ID));
     }
-    return asEventId(arguments.get("eventId"));
+    return asEventId(arguments.get(KEY_EVENT_ID));
   }
 
   /**
@@ -2722,7 +2726,7 @@ public class CometdWebConferencingService implements Startable {
       return true;
     }
     if (COMMAND_UPDATE.equals(command)) {
-      String state = asString(arguments.get("state"));
+      String state = asString(arguments.get(KEY_STATE));
       return arguments.get("info") != null || arguments.get("participants") != null
           || !(UserState.LEAVED.equals(state) || UserState.DECLINED.equals(state));
     }
