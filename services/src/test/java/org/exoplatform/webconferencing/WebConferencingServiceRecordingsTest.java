@@ -422,7 +422,8 @@ class WebConferencingServiceRecordingsTest {
 
   /**
    * The preview link opens a space file on its space folder page and any other
-   * file on the current site's Documents (EXO-96193).
+   * file on the Documents page of the meta portal, outside a portal page request
+   * (EXO-96193).
    */
   @Test
   void thePreviewLinkOpensTheFolderPageOfTheFile() {
