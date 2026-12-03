@@ -52,6 +52,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -601,9 +602,6 @@ public class WebConferencingService implements Startable {
   /** The space service. */
   protected SpaceService                             spaceService;
 
-  /** Who may create the events of a user's calendars, resolved at first use. */
-  protected volatile EventCalendarRights             eventCalendarRights;
-
   /** The share service. */
   protected ShareDocumentService                     shareService;
 
@@ -938,28 +936,91 @@ public class WebConferencingService implements Startable {
       return false;
     }
     Identity user = socialIdentityManager.getOrCreateUserIdentity(userName);
-    return user != null && user.getId() != null
-        && eventCalendarRights().canCreateEventIn(Long.parseLong(host.getId()), Long.parseLong(user.getId()));
+    if (user == null || user.getId() == null) {
+      return false;
+    }
+    long hostId = Long.parseLong(host.getId());
+    long userId = Long.parseLong(user.getId());
+    return eventCallRightsPlugins().stream().anyMatch(plugin -> canCreateEventIn(plugin, hostId, userId));
+  }
+
+  private boolean canCreateEventIn(EventCallRightsPlugin plugin, long hostId, long userId) {
+    try {
+      return plugin.canCreateEventIn(hostId, userId);
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot read whether identity {} may create events of identity {}, read as not", userId, hostId, e);
+      return false;
+    }
   }
 
   /**
-   * Gets who may create the events of a user's calendars: the agenda's rights, or {@link EventCalendarRights#NONE}
-   * when the agenda add-on is not installed.
+   * Gets the rights over the events of a calendar that the add-ons own, found in the container each time: their
+   * Spring contexts start after this service. The lookup is by type and plural, as several add-ons may contribute one.
    *
-   * @return the event calendar rights, never <code>null</code>
+   * @return the contributed plugins, empty when none is installed, never <code>null</code>
    */
-  EventCalendarRights eventCalendarRights() {
-    EventCalendarRights rights = eventCalendarRights;
-    if (rights == null) {
-      try {
-        rights = AgendaEventCalendarRights.of(ExoContainerContext.getCurrentContainer());
-      } catch (LinkageError e) {
-        LOG.info("The agenda add-on is not installed: the call of a personal event is created only by its host user");
-        rights = EventCalendarRights.NONE;
-      }
-      eventCalendarRights = rights;
+  List<EventCallRightsPlugin> eventCallRightsPlugins() {
+    try {
+      List<EventCallRightsPlugin> plugins = ExoContainerContext.getCurrentContainer()
+                                                               .getComponentInstancesOfType(EventCallRightsPlugin.class);
+      return plugins == null ? Collections.emptyList() : plugins;
+    } catch (RuntimeException e) {
+      LOG.warn("Could not read the event call rights plugins, read as none", e);
+      return Collections.emptyList();
     }
-    return rights;
+  }
+
+  /**
+   * Tells whether an event, as one add-on knows it, holds a call: one of the web conferences that add-on gives the
+   * event links to it. A link is the call's when a provider reads the call's id out of it
+   * ({@link CallProvider#findCallId(String)}); a link no provider reads names the call as its last path segment or as
+   * the whole value of one of its query parameters.
+   *
+   * @param plugin the plugin of the add-on owning the event
+   * @param eventId the event id
+   * @param callId the call id
+   * @return <code>true</code> if one of the event's web conferences links to the call
+   */
+  private boolean eventHoldsCall(EventCallRightsPlugin plugin, long eventId, String callId) {
+    return eventConferenceUrls(plugin, eventId).stream().anyMatch(url -> linksToCall(url, callId));
+  }
+
+  private List<String> eventConferenceUrls(EventCallRightsPlugin plugin, long eventId) {
+    try {
+      List<String> urls = plugin.eventConferenceUrls(eventId);
+      return urls == null ? Collections.emptyList() : urls;
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot read the web conferences of event {}", eventId, e);
+      return Collections.emptyList();
+    }
+  }
+
+  private boolean linksToCall(String url, String callId) {
+    if (StringUtils.isBlank(url) || StringUtils.isEmpty(callId)) {
+      return false;
+    }
+    boolean answered = false;
+    for (CallProvider registeredProvider : providers.values()) {
+      CallProvider provider = getProvider(registeredProvider.getType());
+      if (provider != null && provider.isActive()) {
+        String found = provider.findCallId(url);
+        if (found != null) {
+          if (found.equals(callId)) {
+            return true;
+          }
+          answered = true;
+        }
+      }
+    }
+    return !answered && linksTo(url, callId);
+  }
+
+  /**
+   * Tells whether a link names a call's id as a whole token, either as the last segment of its path or as the whole
+   * value of one of its query parameters.
+   */
+  static boolean linksTo(String url, String callId) {
+    return Pattern.compile("(^|[/=])" + Pattern.quote(callId) + "($|[?&#])").matcher(url).find();
   }
 
   /**
@@ -1029,24 +1090,41 @@ public class WebConferencingService implements Startable {
     }
     // whoever may edit the event, or create events in the host's calendar: an event deleted meanwhile, or moved to
     // another calendar by its save, still leaves the calendar rule
-    if (eventId != null && eventId.matches("[1-9]\\d{0,17}") && canEditEvent(host, Long.parseLong(eventId), userName)
-        && (callId == null || eventCalendarRights().holdsCall(Long.parseLong(eventId), callId))) {
+    if (eventId != null && eventId.matches("[1-9]\\d{0,17}")
+        && canEditEventHoldingCall(host, Long.parseLong(eventId), userName, callId)) {
       return true;
     }
     return canHostEventCall(host, userName);
   }
 
   /**
-   * Tells whether the agenda lets a user edit an event of a calendar of the host: the creator of the event and the
-   * attendees it lets update it may, as well as whoever may edit its calendar.
+   * Tells whether an add-on lets a user edit an event of a calendar of the host, a user or a space: the creator of the
+   * event and the attendees it lets update it may, as well as whoever may edit its calendar. For an existing call, the
+   * same add-on must also give the event a web conference linking to that call: each add-on answers for its own events
+   * only, whose ids another add-on may use for other events.
    */
-  private boolean canEditEvent(Identity host, long eventId, String userName) {
+  private boolean canEditEventHoldingCall(Identity host, long eventId, String userName, String callId) {
     if (host.getId() == null) {
       return false;
     }
     Identity user = socialIdentityManager.getOrCreateUserIdentity(userName);
-    return user != null && user.getId() != null
-        && eventCalendarRights().canUpdateEvent(eventId, Long.parseLong(host.getId()), Long.parseLong(user.getId()));
+    if (user == null || user.getId() == null) {
+      return false;
+    }
+    long hostId = Long.parseLong(host.getId());
+    long userId = Long.parseLong(user.getId());
+    return eventCallRightsPlugins().stream()
+                                   .anyMatch(plugin -> canUpdateEvent(plugin, eventId, hostId, userId)
+                                       && (callId == null || eventHoldsCall(plugin, eventId, callId)));
+  }
+
+  private boolean canUpdateEvent(EventCallRightsPlugin plugin, long eventId, long hostId, long userId) {
+    try {
+      return plugin.canUpdateEvent(eventId, hostId, userId);
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot read whether identity {} may edit event {}, read as not", userId, eventId, e);
+      return false;
+    }
   }
 
   /**

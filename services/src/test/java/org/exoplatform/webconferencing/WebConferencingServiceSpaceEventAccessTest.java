@@ -28,6 +28,8 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -61,7 +63,7 @@ class WebConferencingServiceSpaceEventAccessTest {
     spaceService = mock(SpaceService.class);
     ReflectionTestUtils.setField(webConferencing, "socialIdentityManager", identityManager);
     ReflectionTestUtils.setField(webConferencing, "spaceService", spaceService);
-    ReflectionTestUtils.setField(webConferencing, "eventCalendarRights", EventCalendarRights.NONE);
+    doReturn(List.of()).when(webConferencing).eventCallRightsPlugins();
     doReturn("call1").when(webConferencing).findLastSpaceEventCallId(HOST_ID);
     doReturn(new UserInfo("mary", "Mary", "Smith")).when(webConferencing).userInfo("mary");
     doReturn(new UserInfo("paul", "Paul", "Jones")).when(webConferencing).userInfo("paul");

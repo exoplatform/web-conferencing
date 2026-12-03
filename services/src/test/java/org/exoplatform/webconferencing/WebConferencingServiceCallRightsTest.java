@@ -40,6 +40,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.persistence.PersistenceException;
 
@@ -80,7 +81,7 @@ class WebConferencingServiceCallRightsTest {
 
   private ParticipantDAO         participantsStorage;
 
-  private EventCalendarRights    eventCalendarRights;
+  private EventCallRightsPlugin   eventCalendarRights;
 
   @BeforeEach
   void setUp() {
@@ -88,11 +89,12 @@ class WebConferencingServiceCallRightsTest {
     identityManager = mock(IdentityManager.class);
     spaceService = mock(SpaceService.class);
     originsStorage = mock(OriginDAO.class);
-    eventCalendarRights = mock(EventCalendarRights.class);
+    eventCalendarRights = mock(EventCallRightsPlugin.class);
     ReflectionTestUtils.setField(webConferencing, "socialIdentityManager", identityManager);
     ReflectionTestUtils.setField(webConferencing, "spaceService", spaceService);
     ReflectionTestUtils.setField(webConferencing, "originsStorage", originsStorage);
-    ReflectionTestUtils.setField(webConferencing, "eventCalendarRights", eventCalendarRights);
+    ReflectionTestUtils.setField(webConferencing, "providers", new ConcurrentHashMap<String, CallProvider>());
+    doReturn(List.of(eventCalendarRights)).when(webConferencing).eventCallRightsPlugins();
     participantsStorage = mock(ParticipantDAO.class);
     ReflectionTestUtils.setField(webConferencing, "participantsStorage", participantsStorage);
   }
@@ -660,7 +662,7 @@ class WebConferencingServiceCallRightsTest {
     maryHostingThePersonalEvent();
     userWithIdentity("eve", "8");
     when(eventCalendarRights.canUpdateEvent(42L, 5L, 8L)).thenReturn(true);
-    when(eventCalendarRights.holdsCall(42L, "c1")).thenReturn(true);
+    when(eventCalendarRights.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
     CallInfo eventCall = callOf("c1", group(OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "eve"));
 
     assertTrue(webConferencing.canChangeCall(eventCall, "eve", "42"));
@@ -674,6 +676,23 @@ class WebConferencingServiceCallRightsTest {
   }
 
   @Test
+  void testSpaceEventCallIsChangedFromAnEventByWhoeverTheAgendaLetsEditThatEvent() throws Exception {
+    salesTeamHostingTheEvent();
+    Identity host = new Identity("space", "sales_team");
+    host.setId(OWNER_ID);
+    when(identityManager.getIdentity(OWNER_ID)).thenReturn(host);
+    userWithIdentity("eve", "8");
+    when(eventCalendarRights.canUpdateEvent(42L, 5L, 8L)).thenReturn(true);
+    when(eventCalendarRights.eventConferenceUrls(42L)).thenReturn(List.of("https://site/jitsi/meet/c1"));
+    CallInfo eventCall = callOf("c1", group(OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "eve"));
+
+    // eve may neither add content to the space nor manage it: only the agenda's edit right on the event lets her
+    assertTrue(webConferencing.canChangeCall(eventCall, "eve", "42"));
+    assertFalse(webConferencing.canChangeCall(eventCall, "eve", null));
+    verify(eventCalendarRights, never()).canCreateEventIn(anyLong(), anyLong());
+  }
+
+  @Test
   void testEventCallIsNotChangedFromAnotherEventOfTheHostThatDoesNotHoldIt() throws Exception {
     maryHostingThePersonalEvent();
     userWithIdentity("eve", "8");
@@ -681,7 +700,7 @@ class WebConferencingServiceCallRightsTest {
     CallInfo eventCall = callOf("c1", group(OWNER_ID, WebConferencingService.OWNER_TYPE_SPACEEVENT, "eve"));
 
     assertFalse(webConferencing.canChangeCall(eventCall, "eve", "44"));
-    verify(eventCalendarRights).holdsCall(44L, "c1");
+    verify(eventCalendarRights).eventConferenceUrls(44L);
   }
 
   @Test
