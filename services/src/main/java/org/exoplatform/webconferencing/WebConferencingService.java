@@ -971,9 +971,10 @@ public class WebConferencingService implements Startable {
   }
 
   /**
-   * Tells whether an event holds a call: one of the web conferences the calendar add-on gives the event links to it. A link is the call's when a provider reads the call's id out of it
-   * ({@link CallProvider#findCallId(String)}); a link no provider reads names the call as its last path segment or as
-   * the whole value of one of its query parameters.
+   * Tells whether an event holds a call: one of the web conferences the calendar add-on gives the event links to it.
+   * A link is the call's when a provider reads the call's id out of it ({@link CallProvider#findCallId(String)});
+   * a link no provider reads names the call as its last path segment or as the whole value of one of its query
+   * parameters.
    *
    * @param rights the calendar add-on's rights
    * @param eventId the event id

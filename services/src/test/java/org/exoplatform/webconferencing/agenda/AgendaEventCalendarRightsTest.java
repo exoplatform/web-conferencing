@@ -29,6 +29,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Modifier;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.stereotype.Service;
 
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.model.Event;
@@ -207,5 +209,16 @@ class AgendaEventCalendarRightsTest {
                                     assertNull(context.getStartupFailure());
                                     assertTrue(context.getBeansOfType(EventCalendarRights.class).isEmpty());
                                   });
+  }
+
+  /**
+   * The Kernel bridge exports to the Kernel only the beans whose class carries {@code @Service}, and the bean is proxied
+   * for its conditions, so it must not be final. A {@code @Component} bean, or a final class, still passes the context
+   * runner above but is never found by the lookup of the rights, which then reads no right at all.
+   */
+  @Test
+  void testBeanIsExportedToTheKernelAndCanBeProxied() {
+    assertTrue(AgendaEventCalendarRights.class.isAnnotationPresent(Service.class));
+    assertFalse(Modifier.isFinal(AgendaEventCalendarRights.class.getModifiers()));
   }
 }

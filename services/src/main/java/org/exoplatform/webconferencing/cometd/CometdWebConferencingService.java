@@ -167,10 +167,6 @@ public class CometdWebConferencingService implements Startable {
 
   /** The Constant COMMAND_ADD_GUEST. */
   public static final String             COMMAND_ADD_GUEST                     = "add_guest";
-  private static final String             KEY_STATE                             = "state";
-  private static final String             KEY_EVENT_ID                          = "eventId";
-  private static final String             KEY_GUEST_ID                          = "guestId";
-  private static final String             CONTAINER_ERROR                       = "Container error: ";
 
   /** The Constant COMMAND_UPDATE_INVITES. */
   public static final String             COMMAND_UPDATE_INVITES                = "update_invites";
@@ -229,6 +225,11 @@ public class CometdWebConferencingService implements Startable {
 
   /** How long the stop waits for the call commands already submitted, in seconds. */
   static final long                      CALL_STOP_WAIT_SECONDS                = 5;
+
+  private static final String            KEY_STATE                             = "state";
+  private static final String            KEY_EVENT_ID                          = "eventId";
+  private static final String            KEY_GUEST_ID                          = "guestId";
+  private static final String            CONTAINER_ERROR                       = "Container error: ";
 
   /** The Constant LOG. */
   private static final Log               LOG                                   =
