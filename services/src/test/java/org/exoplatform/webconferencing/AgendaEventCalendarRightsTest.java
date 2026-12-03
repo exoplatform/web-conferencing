@@ -188,6 +188,30 @@ class AgendaEventCalendarRightsTest {
   }
 
   @Test
+  void testEventHoldsTheCallItsLinkNamesInItsQuery() {
+    when(conferenceService.getEventConferences(42)).thenReturn(List.of(conference("https://pexip.example/m?conference=g_5-abc")));
+    when(conferenceService.getEventConferences(43)).thenReturn(List.of(conference("https://pexip.example/m?conference=g_5-abc?inviteId=abc")));
+    when(conferenceService.getEventConferences(44)).thenReturn(List.of(conference("https://pexip.example/m?conference=g_5-abc&x=1")));
+
+    assertTrue(rights().holdsCall(42, "g_5-abc"));
+    assertTrue(rights().holdsCall(43, "g_5-abc"));
+    assertTrue(rights().holdsCall(44, "g_5-abc"));
+  }
+
+  @Test
+  void testEventDoesNotHoldTheCallWhoseIdIsOnlyPartOfWhatItsLinkNames() {
+    when(conferenceService.getEventConferences(42)).thenReturn(List.of(conference("https://pexip.example/m?conference=g_5-abcx")));
+    when(conferenceService.getEventConferences(43)).thenReturn(List.of(conference("https://site/jitsi/meet/g_5-abcx")));
+    when(conferenceService.getEventConferences(44)).thenReturn(List.of(conference("https://site/jitsi/meet/g_5-abc/more")));
+    when(conferenceService.getEventConferences(45)).thenReturn(List.of(conference("https://site/jitsi/meet/xg_5-abc")));
+
+    assertFalse(rights().holdsCall(42, "g_5-abc"));
+    assertFalse(rights().holdsCall(43, "g_5-abc"));
+    assertFalse(rights().holdsCall(44, "g_5-abc"));
+    assertFalse(rights().holdsCall(45, "g_5-abc"));
+  }
+
+  @Test
   void testFailureOfTheAgendaIsReadAsNotHoldingTheCall() {
     when(conferenceService.getEventConferences(42)).thenThrow(new IllegalStateException("broken"));
 

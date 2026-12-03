@@ -19,6 +19,7 @@
 package org.exoplatform.webconferencing;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 import org.exoplatform.agenda.model.Calendar;
 import org.exoplatform.agenda.model.Event;
@@ -112,13 +113,14 @@ final class AgendaEventCalendarRights implements EventCalendarRights {
   }
 
   /**
-   * Tells whether a link is the one of a call: its path, before its query or fragment, ends with the call's id.
+   * Tells whether a link is the one of a call: it names the call's id as a whole token, either as the last segment of
+   * its path or as the whole value of one of its query parameters.
    */
   static boolean linksTo(String url, String callId) {
     if (url == null || callId == null || callId.isEmpty()) {
       return false;
     }
-    return url.split("[?#]", 2)[0].endsWith("/" + callId);
+    return Pattern.compile("(^|[/=])" + Pattern.quote(callId) + "($|[?&#])").matcher(url).find();
   }
 
   /**

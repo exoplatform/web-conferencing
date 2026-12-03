@@ -52,8 +52,8 @@ interface EventCalendarRights {
   }
 
   /**
-   * Tells whether an event holds a call: one of its web conferences has a link whose path, before its query, ends
-   * with the call's id, as a connector builds the link of its calls.
+   * Tells whether an event holds a call: one of its web conferences has a link that names the call's id, either as
+   * its last path segment or as the value of a query parameter, as the Jitsi and Pexip connectors build their links.
    *
    * @param eventId the event id
    * @param callId the call id
