@@ -818,7 +818,7 @@ Methods of `webConferencing` module:
   * `onUserUpdate(userId, onUpdate, onError, onReady)` - subscribe to user channel for its call updates (started-incoming, stopped etc) 
   * `onCallUpdate(callId, onUpdate, onError, onReady)` - subscribe to a particular call channel for its updates (receive any data related the call: connectivity, media or user information)
 * Subscription (publishing) methods that use promise: when data published a promise will be resolved, if failed then promise rejected with an error:
-  * `toCallUpdate(callId, data)` - publish data to a aprticular call channel (use this method to send call related data to other peers, for reading use `onCallUpdate()`)
+  * `toCallUpdate(callId, data)` - deprecated: a page may not publish on a call channel; the publication is refused and the promise rejected (for reading use `onCallUpdate()`)
 * Utility methods (synchronous):
   * `showCallPopup(url, name)` - a helper to show a new browser page as a popup window (not a new tab) with width of 80% of the screen available dimensions and with given window name (can be used  latef for focusing a window)
   * `imAccount(user, type)` - a helper to find in user object an IM ofr given type name

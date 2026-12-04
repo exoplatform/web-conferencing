@@ -465,13 +465,13 @@ public class RESTWebConferencingService implements ResourceContainer {
     @Operation(
             summary = "Return a Social space event information",
             method = "GET",
-            description = "Use this method to read a Social space event used as call origin. This operation is available only to the event host: a member of the host space, or the host user of a personal event.")
+            description = "Use this method to read a Social space event used as call origin. This operation is available only to a user who may change the event's web conference: one who may add content to the host space or who manages it, or, for a personal event, its host user or a colleague the host shared a calendar with for editing.")
     @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled. Space event info object returned."),
       @ApiResponse(responseCode = "400", description = "Wrong request parameters: spaceName. Error code: " + ErrorInfo.CODE_CLIENT_ERROR),
       @ApiResponse(responseCode = "400", description = "Wrong request parameters: participants. Error code: " + ErrorInfo.CODE_CLIENT_ERROR),
       @ApiResponse(responseCode = "400", description = "Wrong request parameters: spaces. Error code: " + ErrorInfo.CODE_CLIENT_ERROR),
       @ApiResponse(responseCode = "401", description = "Unauthorized user (conversation state not present). Error code: " + ErrorInfo.CODE_ACCESS_ERROR),
-      @ApiResponse(responseCode = "404", description = "Event host not found, or the user is neither a member of the host space nor the host user. Error code: " + ErrorInfo.CODE_NOT_FOUND_ERROR),
+      @ApiResponse(responseCode = "404", description = "Event host not found, or the user may not change the event's web conference. Error code: " + ErrorInfo.CODE_NOT_FOUND_ERROR),
       @ApiResponse(responseCode = "500", description = "Internal server error due to data reading from DB, its encoding or formatting result to JSON. Error code: " + ErrorInfo.CODE_SERVER_ERROR)})
     public Response getSpaceEventInfo(@Context UriInfo uriInfo,
                                       @Parameter(description = "Space pretty name used as the event host, ex: 'sales_team'", required = true) @PathParam("spaceIdentityId") String spaceIdentityId,
