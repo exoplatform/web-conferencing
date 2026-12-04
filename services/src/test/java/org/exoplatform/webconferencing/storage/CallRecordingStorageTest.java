@@ -391,6 +391,8 @@ class CallRecordingStorageTest {
     assertEquals(CALL_ID + "_2026-10-23-10-00-00.mp4 title", recordings.get(0).getTitle());
     assertEquals(1234L, recordings.get(0).getSizeBytes());
     assertEquals("video/mp4", recordings.get(0).getMimeType());
+    // its path, for the folder its link opens (EXO-96193)
+    assertEquals("/folder/" + CALL_ID + "_2026-10-23-10-00-00.mp4", recordings.get(0).getPath());
     assertEquals(Date.from(Instant.parse("2026-10-23T10:00:00Z")), recordings.get(0).getStartedDate());
     assertEquals(3482L, recordings.get(0).getDurationSeconds());
     assertNull(recordings.get(2).getDurationSeconds());
@@ -692,6 +694,7 @@ class CallRecordingStorageTest {
     calendar.setTime(Date.from(Instant.parse(date)));
     lenient().when(file.getIdentifier()).thenReturn(id);
     lenient().when(file.getName()).thenReturn(name);
+    lenient().when(file.getPath()).thenReturn("/folder/" + name);
     lenient().when(file.isNodeType("nt:file")).thenReturn(true);
     lenient().when(file.isNodeType("exo:restoreLocation")).thenReturn(trashed);
     lenient().when(file.hasProperty("exo:title")).thenReturn(true);
