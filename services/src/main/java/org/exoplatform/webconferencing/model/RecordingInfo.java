@@ -49,6 +49,9 @@ public class RecordingInfo {
   /** The link opening the recording in the Documents preview. */
   private String       previewUrl;
 
+  /** The JCR path of the recording's file, for the folder its link opens. */
+  private String       path;
+
   /**
    * Builds a recording.
    *
@@ -188,6 +191,24 @@ public class RecordingInfo {
    */
   public void setPreviewUrl(String previewUrl) {
     this.previewUrl = previewUrl;
+  }
+
+  /**
+   * Gets the JCR path of the recording's file.
+   *
+   * @return the path, or <code>null</code> when unknown
+   */
+  public String getPath() {
+    return path;
+  }
+
+  /**
+   * Sets the JCR path of the recording's file.
+   *
+   * @param path the path
+   */
+  public void setPath(String path) {
+    this.path = path;
   }
 
 }

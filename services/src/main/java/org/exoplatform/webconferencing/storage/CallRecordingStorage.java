@@ -664,13 +664,15 @@ public class CallRecordingStorage {
         mimeType = content.getProperty(JCR_MIME_TYPE).getString();
       }
     }
-    return new RecordingInfo(((ExtendedNode) file).getIdentifier(),
-                             title,
-                             recordedDate,
-                             recordingStart(file.getName(), recorderZone),
-                             size,
-                             mimeType,
-                             durationSeconds);
+    RecordingInfo recording = new RecordingInfo(((ExtendedNode) file).getIdentifier(),
+                                                title,
+                                                recordedDate,
+                                                recordingStart(file.getName(), recorderZone),
+                                                size,
+                                                mimeType,
+                                                durationSeconds);
+    recording.setPath(file.getPath());
+    return recording;
   }
 
   /**
