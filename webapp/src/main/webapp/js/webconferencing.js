@@ -1904,6 +1904,9 @@
 			}
 		};
 
+		/**
+		 * @deprecated a page may not publish on a call channel: the publication is refused and the promise rejected.
+		 */
 		this.toCallUpdate = function(callId, data) {
 			var process = $.Deferred();
 			if (cometd) {

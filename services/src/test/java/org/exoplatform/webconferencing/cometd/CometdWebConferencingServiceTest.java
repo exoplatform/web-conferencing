@@ -19,6 +19,7 @@
 package org.exoplatform.webconferencing.cometd;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,9 +45,16 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 
 import org.cometd.annotation.server.RemoteCall;
+import org.cometd.annotation.server.ServerAnnotationProcessor;
+import org.cometd.bayeux.ChannelId;
+import org.cometd.bayeux.Message;
+import org.cometd.bayeux.Promise;
+import org.cometd.bayeux.server.Authorizer;
+import org.cometd.bayeux.server.LocalSession;
 import org.cometd.bayeux.server.ServerChannel;
 import org.cometd.bayeux.server.ServerMessage;
 import org.cometd.bayeux.server.ServerSession;
+import org.cometd.server.BayeuxServerImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -55,6 +63,8 @@ import org.mortbay.cometd.continuation.EXoContinuationBayeux;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import org.exoplatform.container.ExoContainer;
+import org.exoplatform.container.ExoContainerContext;
+import org.exoplatform.container.component.RequestLifeCycle;
 import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.security.Identity;
@@ -103,6 +113,8 @@ public class CometdWebConferencingServiceTest {
   private CometdWebConferencingService cometdService;
 
   private final List<Runnable>         leavesAfterGrace = new ArrayList<>();
+
+  private ServerAnnotationProcessor    processor;
 
   @BeforeEach
   public void setUp() throws Exception {
@@ -647,6 +659,298 @@ public class CometdWebConferencingServiceTest {
     verify(cometdService.callHandlers, never()).submit(any(Runnable.class));
   }
 
+  @Test
+  public void testSubscriptionOfAUserNotOnTheCallIsRefusedBeforeItTakesEffect() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    Authorizer.Result result = authorizeSubscription(CALL_CHANNEL, SESSION_USER);
+
+    assertTrue(result.isDenied());
+    verify(webConferencing).getCall(CALL_ID);
+  }
+
+  @Test
+  public void testSubscriptionOfAUserOnTheCallIsGranted() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+
+    assertTrue(authorizeSubscription(CALL_CHANNEL, SESSION_USER).isGranted());
+  }
+
+  @Test
+  public void testSubscriptionOfAUserAdmittedByTheServiceIsGranted() throws Exception {
+    CallInfo call = callOf(spaceWithMembers("mary"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    when(webConferencing.isAdmittedOnCall(call, SESSION_USER)).thenReturn(true);
+
+    assertTrue(authorizeSubscription(CALL_CHANNEL, SESSION_USER).isGranted());
+  }
+
+  @Test
+  public void testSubscriptionToACallThatDoesNotExistIsRefused() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(null);
+
+    assertTrue(authorizeSubscription(CALL_CHANNEL, SESSION_USER).isDenied());
+  }
+
+  @Test
+  public void testSubscriptionIsRefusedWhenTheCallCannotBeRead() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenThrow(new IllegalStateException("store down"));
+
+    assertTrue(authorizeSubscription(CALL_CHANNEL, SESSION_USER).isDenied());
+  }
+
+  @Test
+  public void testSubscriptionToChannelsOfSeveralCallsIsRefusedWithoutReadingACall() throws Exception {
+    assertTrue(authorizeSubscription(CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME_ALL, SESSION_USER)
+                                                                                                                   .isDenied());
+    assertTrue(authorizeSubscription(CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME + "/*", SESSION_USER)
+                                                                                                                    .isDenied());
+    assertTrue(authorizeSubscription(CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME + "/space_event/*",
+                                     SESSION_USER).isDenied());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testSubscriptionOfAUserNotOfTheSessionIsRefusedWithoutReadingTheCall() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers("mary")));
+
+    assertTrue(authorizeSubscription(CALL_CHANNEL, "mary").isDenied());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testSubscriptionIsRefusedWhenTheContainerIsUnknown() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+
+    try (MockedStatic<ExoContainerContext> contexts = mockStatic(ExoContainerContext.class);
+         MockedStatic<RequestLifeCycle> requests = mockStatic(RequestLifeCycle.class)) {
+      contexts.when(() -> ExoContainerContext.getContainerByName("portal")).thenReturn(null);
+      Authorizer.Result result = cometdService.service.authorizeChannel(Authorizer.Operation.SUBSCRIBE,
+                                                                        new ChannelId(CALL_CHANNEL),
+                                                                        sessionOfTheHandshake(),
+                                                                        subscribeMessage(SESSION_USER));
+
+      assertTrue(result.isDenied());
+    }
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testSubscriptionToAWildcardChannelOfTheAddOnIsRefusedWithoutReadingACall() throws Exception {
+    for (String wildcard : wildcardChannelsOfTheAddOn()) {
+      assertTrue(authorizeSubscription(wildcard, SESSION_USER).isDenied(), wildcard);
+    }
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testCreationOfACallChannelIsGrantedToASession() throws Exception {
+    assertTrue(authorize(Authorizer.Operation.CREATE, CALL_CHANNEL, OTHER_USER).isGranted());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testPublicationOnACallChannelIsRefusedToASessionWhoseUserIsOnTheCallOrNot() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+
+    assertTrue(authorize(Authorizer.Operation.PUBLISH, CALL_CHANNEL, SESSION_USER).isDenied());
+    assertTrue(authorize(Authorizer.Operation.PUBLISH, CALL_CHANNEL, OTHER_USER).isDenied());
+    assertTrue(authorize(Authorizer.Operation.PUBLISH,
+                         CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME_ALL,
+                         OTHER_USER).isDenied());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testSubscriptionAndPublicationOnTheBareCallChannelAreRefused() throws Exception {
+    String bare = CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME;
+    when(webConferencing.getCall(anyString())).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+
+    assertTrue(authorizeSubscription(bare, SESSION_USER).isDenied());
+    assertTrue(authorize(Authorizer.Operation.PUBLISH, bare, SESSION_USER).isDenied());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testChannelWhoseNameOnlyBeginsLikeTheCallChannelIsNotACallChannel() throws Exception {
+    String sibling = CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME + "X";
+
+    assertTrue(authorizeSubscription(sibling, SESSION_USER).isGranted());
+    assertTrue(authorize(Authorizer.Operation.CREATE, sibling, SESSION_USER).isGranted());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testSubscriptionToAChannelUnderACallIdWithASlashIsRefusedWithoutReadingTheCall() throws Exception {
+    String path = CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME + "/a/b";
+
+    when(webConferencing.getCall("a/b")).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+    assertTrue(authorizeSubscription(path, SESSION_USER).isDenied());
+
+    when(webConferencing.getCall("a/b")).thenReturn(callOf(spaceWithMembers(OTHER_USER)));
+    assertTrue(authorizeSubscription(path, SESSION_USER).isDenied());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testSubscriptionAndCreationOfAUserChannelAreGranted() throws Exception {
+    String userChannel = CometdWebConferencingService.USER_SUBSCRIPTION_CHANNEL_NAME + "/" + SESSION_USER;
+
+    assertTrue(authorize(Authorizer.Operation.SUBSCRIBE, userChannel, SESSION_USER).isGranted());
+    assertTrue(authorize(Authorizer.Operation.CREATE, userChannel, SESSION_USER).isGranted());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testOperationsOfTheServiceOwnSessionAreNotChecked() throws Exception {
+    ReflectionTestUtils.setField(cometdService.service, "serverSession", session);
+    ServerMessage message = mock(ServerMessage.class);
+
+    for (String wildcard : wildcardChannelsOfTheAddOn()) {
+      assertTrue(cometdService.service.authorizeChannel(Authorizer.Operation.SUBSCRIBE, new ChannelId(wildcard), session, message)
+                                      .isGranted(),
+                 wildcard);
+    }
+    assertTrue(cometdService.service.authorizeChannel(Authorizer.Operation.SUBSCRIBE, new ChannelId(CALL_CHANNEL), session, message)
+                                    .isGranted());
+    assertTrue(cometdService.service.authorizeChannel(Authorizer.Operation.PUBLISH, new ChannelId(CALL_CHANNEL), session, message)
+                                    .isGranted());
+    verify(webConferencing, never()).getCall(anyString());
+  }
+
+  @Test
+  public void testSubscriptionToAWildcardChannelOfTheAddOnIsRefusedBeforeItTakesEffectEvenToAUserOnTheCall() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+    BayeuxServerImpl bayeux = startBayeuxOfTheService();
+    try {
+      LocalSession onTheCall = clientOf(bayeux, SESSION_USER);
+      List<Message> received = new ArrayList<>();
+
+      for (String wildcard : wildcardChannelsOfTheAddOn()) {
+        List<Message> reply = new ArrayList<>();
+        onTheCall.getChannel(wildcard).subscribe(subscribeMessage(bayeux, SESSION_USER), (channel, message) -> received.add(message), reply::add);
+
+        assertFalse(reply.get(0).isSuccessful(), wildcard);
+        assertFalse(bayeux.getChannel(wildcard).getSubscribers().contains(onTheCall.getServerSession()), wildcard);
+      }
+      publishAsTheService(bayeux, CALL_CHANNEL);
+      publishAsTheService(bayeux, CometdWebConferencingService.USER_SUBSCRIPTION_CHANNEL_NAME + "/" + SESSION_USER);
+
+      assertTrue(received.isEmpty());
+    } finally {
+      bayeux.stop();
+    }
+  }
+
+  @Test
+  public void testSubscriptionOfTheServiceOwnSessionToAWildcardChannelOfTheAddOnIsGranted() throws Exception {
+    BayeuxServerImpl bayeux = startBayeuxOfTheService();
+    try {
+      LocalSession own = (LocalSession) ReflectionTestUtils.getField(cometdService.service, "localSession");
+      List<Message> reply = new ArrayList<>();
+      List<Message> received = new ArrayList<>();
+
+      own.getChannel(CometdWebConferencingService.CHANNEL_NAME_ALL).subscribe((channel, message) -> received.add(message), reply::add);
+      publishAsTheService(bayeux, CALL_CHANNEL);
+
+      assertTrue(reply.get(0).isSuccessful());
+      assertEquals(1, received.size());
+    } finally {
+      bayeux.stop();
+    }
+  }
+
+  @Test
+  public void testPublicationOnACallChannelIsRefusedToAClientAndTheServiceOwnPublicationIsDelivered() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+    BayeuxServerImpl bayeux = startBayeuxOfTheService();
+    try (MockedStatic<ExoContainerContext> contexts = mockStatic(ExoContainerContext.class);
+         MockedStatic<RequestLifeCycle> requests = mockStatic(RequestLifeCycle.class)) {
+      ExoContainer container = mock(ExoContainer.class);
+      when(container.getComponentInstanceOfType(WebConferencingService.class)).thenReturn(webConferencing);
+      contexts.when(() -> ExoContainerContext.getContainerByName("portal")).thenReturn(container);
+      LocalSession onTheCall = clientOf(bayeux, SESSION_USER);
+      LocalSession notOnTheCall = clientOf(bayeux, OTHER_USER);
+      LocalSession own = (LocalSession) ReflectionTestUtils.getField(cometdService.service, "localSession");
+      List<Message> received = new ArrayList<>();
+      List<Message> subscription = new ArrayList<>();
+      onTheCall.getChannel(CALL_CHANNEL)
+               .subscribe(subscribeMessage(bayeux, SESSION_USER), (channel, message) -> received.add(message), subscription::add);
+      List<Message> publicationOfAUserOnTheCall = new ArrayList<>();
+      List<Message> publicationOfAUserNotOnTheCall = new ArrayList<>();
+      List<Message> publicationOfTheService = new ArrayList<>();
+
+      onTheCall.getChannel(CALL_CHANNEL).publish(Map.of("eventType", "call_state"), publicationOfAUserOnTheCall::add);
+      notOnTheCall.getChannel(CALL_CHANNEL).publish(Map.of("eventType", "call_state"), publicationOfAUserNotOnTheCall::add);
+
+      assertTrue(subscription.get(0).isSuccessful());
+      assertFalse(publicationOfAUserOnTheCall.get(0).isSuccessful());
+      assertFalse(publicationOfAUserNotOnTheCall.get(0).isSuccessful());
+      assertTrue(received.isEmpty());
+
+      publishAsTheService(bayeux, CALL_CHANNEL);
+      own.getChannel(CALL_CHANNEL).publish(Map.of("eventType", "call_state"), publicationOfTheService::add);
+
+      assertTrue(publicationOfTheService.get(0).isSuccessful());
+      assertEquals(2, received.size());
+    } finally {
+      bayeux.stop();
+    }
+  }
+
+  @Test
+  public void testSubscriptionRefusedToAUserNotOnTheCallReceivesNothingPublishedRightAfterIt() throws Exception {
+    when(webConferencing.getCall(CALL_ID)).thenReturn(callOf(spaceWithMembers(SESSION_USER)));
+    BayeuxServerImpl bayeux = startBayeuxOfTheService();
+    try (MockedStatic<ExoContainerContext> contexts = mockStatic(ExoContainerContext.class);
+         MockedStatic<RequestLifeCycle> requests = mockStatic(RequestLifeCycle.class)) {
+      ExoContainer container = mock(ExoContainer.class);
+      when(container.getComponentInstanceOfType(WebConferencingService.class)).thenReturn(webConferencing);
+      contexts.when(() -> ExoContainerContext.getContainerByName("portal")).thenReturn(container);
+      LocalSession onTheCall = clientOf(bayeux, SESSION_USER);
+      LocalSession notOnTheCall = clientOf(bayeux, OTHER_USER);
+      LocalSession publisher = bayeux.newLocalSession("publisher");
+      publisher.handshake();
+      List<Message> receivedOnTheCall = new ArrayList<>();
+      List<Message> receivedNotOnTheCall = new ArrayList<>();
+      List<Message> replyOnTheCall = new ArrayList<>();
+      List<Message> replyNotOnTheCall = new ArrayList<>();
+
+      onTheCall.getChannel(CALL_CHANNEL)
+               .subscribe(subscribeMessage(bayeux, SESSION_USER), (channel, message) -> receivedOnTheCall.add(message), replyOnTheCall::add);
+      notOnTheCall.getChannel(CALL_CHANNEL)
+                  .subscribe(subscribeMessage(bayeux, OTHER_USER), (channel, message) -> receivedNotOnTheCall.add(message), replyNotOnTheCall::add);
+      bayeux.getChannel(CALL_CHANNEL).publish(publisher.getServerSession(), "{\"eventType\": \"call_state\"}", Promise.noop());
+
+      assertTrue(replyOnTheCall.get(0).isSuccessful());
+      assertFalse(replyNotOnTheCall.get(0).isSuccessful());
+      assertEquals(1, receivedOnTheCall.size());
+      assertTrue(receivedNotOnTheCall.isEmpty());
+      assertFalse(bayeux.getChannel(CALL_CHANNEL).getSubscribers().contains(notOnTheCall.getServerSession()));
+    } finally {
+      bayeux.stop();
+    }
+  }
+
+  @Test
+  public void testAuthorizerOfTheChannelsIsRegisteredOnceWhenTheServiceStartsAndRemovedWhenItStops() throws Exception {
+    BayeuxServerImpl bayeux = startBayeuxOfTheService();
+    try {
+      ServerChannel channels = bayeux.getChannel(CometdWebConferencingService.CHANNEL_NAME_ALL);
+      assertEquals(1, channels.getAuthorizers().size());
+
+      // a start that runs again on the same server keeps a single authorizer
+      cometdService.service.postConstruct();
+      assertEquals(1, channels.getAuthorizers().size());
+
+      processor.deprocess(cometdService.service);
+
+      assertTrue(channels.getAuthorizers().isEmpty());
+    } finally {
+      bayeux.stop();
+    }
+  }
+
   private ServerChannel subscribeToCallChannel(String channelId, String userId) {
     return subscribeToCallChannel(channelId, userId, true);
   }
@@ -674,6 +978,85 @@ public class CometdWebConferencingServiceTest {
     when(container.getComponentInstanceOfType(WebConferencingService.class)).thenReturn(webConferencing);
     ((CometdWebConferencingService.CallService.ContainerCommand) submitted.getValue()).execute(container);
     return channel;
+  }
+
+  private Authorizer.Result authorizeSubscription(String channelId, String userId) {
+    try (MockedStatic<ExoContainerContext> contexts = mockStatic(ExoContainerContext.class);
+         MockedStatic<RequestLifeCycle> requests = mockStatic(RequestLifeCycle.class)) {
+      ExoContainer container = mock(ExoContainer.class);
+      when(container.getComponentInstanceOfType(WebConferencingService.class)).thenReturn(webConferencing);
+      contexts.when(() -> ExoContainerContext.getContainerByName("portal")).thenReturn(container);
+      return authorize(Authorizer.Operation.SUBSCRIBE, channelId, userId);
+    }
+  }
+
+  private Authorizer.Result authorize(Authorizer.Operation operation, String channelId, String userId) {
+    return cometdService.service.authorizeChannel(operation,
+                                                  new ChannelId(channelId),
+                                                  sessionOfTheHandshake(),
+                                                  subscribeMessage(userId));
+  }
+
+  /** The wildcard channels of the add-on. */
+  private List<String> wildcardChannelsOfTheAddOn() {
+    String root = "/eXo/Application/WebConferencing";
+    return List.of(CometdWebConferencingService.CHANNEL_NAME_ALL,
+                   root + "/*",
+                   root + "/other/**",
+                   CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME_ALL,
+                   CometdWebConferencingService.CALL_SUBSCRIPTION_CHANNEL_NAME + "/*",
+                   CometdWebConferencingService.USER_SUBSCRIPTION_CHANNEL_NAME + "/**",
+                   CometdWebConferencingService.USER_SUBSCRIPTION_CHANNEL_NAME + "/*");
+  }
+
+  /** Publishes on a channel as the service does, from its own session. */
+  private void publishAsTheService(BayeuxServerImpl bayeux, String channelId) {
+    ServerSession own = (ServerSession) ReflectionTestUtils.getField(cometdService.service, "serverSession");
+    bayeux.createChannelIfAbsent(channelId).getReference().publish(own, "{\"eventType\": \"call_state\"}", Promise.noop());
+  }
+
+  /** The session of {@link #SESSION_USER}, as its handshake recorded it. */
+  private ServerSession sessionOfTheHandshake() {
+    when(session.getId()).thenReturn(SESSION_ID);
+    return session;
+  }
+
+  private ServerMessage subscribeMessage(String userId) {
+    ServerMessage message = mock(ServerMessage.class);
+    when(message.get("exoId")).thenReturn(userId);
+    when(message.get("exoClientId")).thenReturn("client-1");
+    when(message.get("exoContainerName")).thenReturn("portal");
+    return message;
+  }
+
+  private Message.Mutable subscribeMessage(BayeuxServerImpl bayeux, String userId) {
+    Message.Mutable message = bayeux.newMessage();
+    message.put("exoId", userId);
+    message.put("exoClientId", "client-" + userId);
+    message.put("exoContainerName", "portal");
+    return message;
+  }
+
+  /**
+   * A CometD server the service is processed on, as its start does: the service's own session subscribes first,
+   * its post-construct method then registers the authorizer.
+   */
+  private BayeuxServerImpl startBayeuxOfTheService() throws Exception {
+    BayeuxServerImpl bayeux = new BayeuxServerImpl();
+    // No servlet container in a unit test: the HTTP transport needs none, the WebSocket one does
+    bayeux.setOption(BayeuxServerImpl.TRANSPORTS_OPTION, "org.cometd.server.http.JSONHttpTransport");
+    bayeux.start();
+    processor = new ServerAnnotationProcessor(bayeux);
+    processor.process(cometdService.service);
+    return bayeux;
+  }
+
+  /** A session of a user, as the handshake of a client records it. */
+  private LocalSession clientOf(BayeuxServerImpl bayeux, String userId) {
+    LocalSession client = bayeux.newLocalSession(userId);
+    client.handshake();
+    when(exoBayeux.isSubscribed(userId, client.getServerSession().getId())).thenReturn(true);
+    return client;
   }
 
   private void runCallCommand(String userId, String command, Map<String, Object> extra) {

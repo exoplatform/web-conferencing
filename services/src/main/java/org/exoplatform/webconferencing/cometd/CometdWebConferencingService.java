@@ -42,6 +42,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -70,8 +71,10 @@ import org.cometd.annotation.server.ServerAnnotationProcessor;
 import org.cometd.annotation.Service;
 import org.cometd.annotation.Session;
 import org.cometd.annotation.Subscription;
+import org.cometd.bayeux.ChannelId;
 import org.cometd.bayeux.Message;
 import org.cometd.bayeux.Promise;
+import org.cometd.bayeux.server.Authorizer;
 import org.cometd.bayeux.server.BayeuxServer;
 import org.cometd.bayeux.server.BayeuxServer.ChannelListener;
 import org.cometd.bayeux.server.ConfigurableServerChannel;
@@ -130,6 +133,9 @@ public class CometdWebConferencingService implements Startable {
 
   /** The Constant LOGS_CHANNEL_NAME. */
   public static final String             LOGS_CHANNEL_NAME                     = "/webconferencing/logs";
+
+  /** The Constant CHANNEL_NAME_ALL, the wildcard channel that covers all the channels of the add-on. */
+  public static final String             CHANNEL_NAME_ALL                      = "/eXo/Application/WebConferencing/**";
 
   /** The Constant CALL_SUBSCRIPTION_CHANNEL_NAME. */
   public static final String             CALL_SUBSCRIPTION_CHANNEL_NAME        = "/eXo/Application/WebConferencing/call";
@@ -1379,7 +1385,9 @@ public class CometdWebConferencingService implements Startable {
       /**
        * Keeps the subscription of a session to a call channel only when its user is on the call, as the commands on
        * a call require; otherwise the subscription is ended and the user told they are not authorized. A channel
-       * naming no single call, or a session whose user is not the one of its handshake, is refused too.
+       * naming no single call, or a session whose user is not the one of its handshake, is refused too. This is
+       * the second line behind {@link CallService#authorizeChannel}, which refuses the subscription before it
+       * takes effect.
        *
        * @param remote the subscribing session
        * @param channel the call channel
@@ -1394,12 +1402,8 @@ public class CometdWebConferencingService implements Startable {
                                    String exoContainerName) {
         final String channelId = channel.getId();
         final String sessionId = remote.getId();
-        final String callId = channelId.length() > CALL_SUBSCRIPTION_CHANNEL_NAME.length() + 1
-            && channelId.charAt(CALL_SUBSCRIPTION_CHANNEL_NAME.length()) == '/'
-            ? channelId.substring(CALL_SUBSCRIPTION_CHANNEL_NAME.length() + 1)
-            : null;
-        if (!isSessionUser(currentUserId, remote) || !isValidId(exoContainerName) || !isValidId(callId)
-            || callId.indexOf('*') >= 0 || callId.indexOf('/') >= 0) {
+        final String callId = callIdOf(channelId);
+        if (!isSingleCallOfSessionUser(currentUserId, remote, exoContainerName, callId)) {
           refuseCallSubscription(remote, channel, currentUserId);
           return;
         }
@@ -1861,11 +1865,19 @@ public class CometdWebConferencingService implements Startable {
     /** The channel listener. */
     private final ClientChannelListener           channelListener      = new ClientChannelListener();
 
+    /** The authorizer of the operations on the channels of the add-on. */
+    private final Authorizer                      channelAuthorizer    = this::authorizeChannel;
+
     /**
      * Post construct.
      */
     @PostConstruct
     public void postConstruct() {
+      // The channel of all the add-on's channels holds the authorizer of every one of them
+      ServerChannel channels = bayeux.createChannelIfAbsent(CHANNEL_NAME_ALL).getReference();
+      if (!channels.getAuthorizers().contains(channelAuthorizer)) {
+        channels.addAuthorizer(channelAuthorizer);
+      }
       bayeux.addListener(channelListener);
       if (usersCache != null) {
         usersCache.addCacheListener(usersCacheListener);
@@ -1884,10 +1896,158 @@ public class CometdWebConferencingService implements Startable {
         usersCacheListener.stop();
       }
       bayeux.removeListener(channelListener);
+      ServerChannel channels = bayeux.getChannel(CHANNEL_NAME_ALL);
+      if (channels != null) {
+        channels.removeAuthorizer(channelAuthorizer);
+      }
       for (UserChannelContext context : userChannelContext.values()) {
         webConferencing.removeUserCallListener(context.getListener());
       }
       userChannelContext.clear();
+    }
+
+    /**
+     * Authorizes an operation of a session on a channel of the add-on. The service's own session is trusted: its
+     * operations are not checked. Any other session may not subscribe to a wildcard channel of the add-on. On a
+     * call channel, a subscription is granted only when the user the session was opened for is on the call, as
+     * the commands on a call require, and a client's publication is refused. A refused subscription is refused
+     * before it takes effect, so it receives nothing published on the channel. The call is read on the thread of
+     * the subscribe message, within the eXo container its client names; a call that cannot be read admits nobody.
+     * An operation this authorizer does not refuse is granted explicitly: an authorizer that grants nothing
+     * refuses it.
+     *
+     * @param operation the operation
+     * @param channel the channel of the operation
+     * @param session the session that asks the operation
+     * @param message the message that triggered the operation
+     * @return the authorization
+     */
+    Authorizer.Result authorizeChannel(Authorizer.Operation operation,
+                                       ChannelId channel,
+                                       ServerSession session,
+                                       ServerMessage message) {
+      if (session != null && session == serverSession) {
+        return Authorizer.Result.grant();
+      }
+      final String channelId = channel.getId();
+      if (operation == Authorizer.Operation.SUBSCRIBE && channel.isWild()) {
+        if (LOG.isDebugEnabled()) {
+          LOG.debug("Subscribing to a wildcard channel not possible for user " + currentUserId(message) + ", channel:"
+              + channelId);
+        }
+        return Authorizer.Result.deny("unauthorized_channel");
+      }
+      if (isCallChannel(channelId)) {
+        if (operation == Authorizer.Operation.SUBSCRIBE) {
+          return authorizeCallSubscription(channel, session, message);
+        } else if (operation == Authorizer.Operation.PUBLISH) {
+          if (LOG.isDebugEnabled()) {
+            LOG.debug("Publishing on the call not possible for session " + (session == null ? null : session.getId())
+                + ", channel:" + channelId);
+          }
+          return Authorizer.Result.deny("unauthorized_publish");
+        }
+      }
+      return Authorizer.Result.grant();
+    }
+
+    /**
+     * Gets the id of the call a channel names.
+     *
+     * @param channelId the id of a channel under the call channels
+     * @return the call id, <code>null</code> when the channel names no call
+     */
+    String callIdOf(String channelId) {
+      return channelId.length() > CALL_SUBSCRIPTION_CHANNEL_NAME.length() + 1
+          && channelId.charAt(CALL_SUBSCRIPTION_CHANNEL_NAME.length()) == '/'
+          ? channelId.substring(CALL_SUBSCRIPTION_CHANNEL_NAME.length() + 1)
+          : null;
+    }
+
+    /**
+     * Tells whether a subscription asks for a single call, within an eXo container, in the name of the user the
+     * session was opened for.
+     *
+     * @param userId the user the client's message names
+     * @param session the subscribing session
+     * @param containerName the eXo container name the client's message names
+     * @param callId the call id, <code>null</code> when the channel names no call
+     * @return <code>true</code> if the subscription may be checked against the call
+     */
+    boolean isSingleCallOfSessionUser(String userId, ServerSession session, String containerName, String callId) {
+      return isSessionUser(userId, session) && isValidId(containerName) && isValidId(callId) && callId.indexOf('*') < 0
+          && callId.indexOf('/') < 0;
+    }
+
+    /**
+     * Tells whether a channel is the channel of the calls or one under it.
+     *
+     * @param channelId the channel id
+     * @return <code>true</code> if it is a call channel
+     */
+    private boolean isCallChannel(String channelId) {
+      return channelId.equals(CALL_SUBSCRIPTION_CHANNEL_NAME) || channelId.startsWith(CALL_SUBSCRIPTION_CHANNEL_NAME + "/");
+    }
+
+    /**
+     * Authorizes the subscription of a session to a call channel: only a user on the call, in the name of the user
+     * the session was opened for, is granted it.
+     *
+     * @param channel the call channel
+     * @param session the subscribing session
+     * @param message the subscribe message
+     * @return the authorization
+     */
+    private Authorizer.Result authorizeCallSubscription(ChannelId channel, ServerSession session, ServerMessage message) {
+      final String channelId = channel.getId();
+      final String userId = message == null ? null : currentUserId(message);
+      final String containerName = message == null ? null : asString(message.get("exoContainerName"));
+      final String callId = callIdOf(channelId);
+      boolean allowed = false;
+      try {
+        allowed = isSingleCallOfSessionUser(userId, session, containerName, callId)
+            && isOnCallInContainer(containerName, callId, userId);
+      } catch (RuntimeException e) {
+        LOG.error("Error authorizing the subscription of '" + userId + "' to " + channelId, e);
+      }
+      if (allowed) {
+        return Authorizer.Result.grant();
+      }
+      if (LOG.isDebugEnabled()) {
+        LOG.debug("Subscribing to the call not possible for user " + userId + ", channel:" + channelId);
+      }
+      return Authorizer.Result.deny("unauthorized_user");
+    }
+
+    /**
+     * Tells, on the current thread and within an eXo container, whether a user may subscribe to a call.
+     *
+     * @param containerName the eXo container name
+     * @param callId the call id
+     * @param userId the user
+     * @return <code>true</code> if the user is on the call, <code>false</code> if not or if it cannot be checked
+     */
+    private boolean isOnCallInContainer(String containerName, String callId, String userId) {
+      final AtomicBoolean onCall = new AtomicBoolean(false);
+      new ContainerCommand(containerName) {
+        /**
+         * {@inheritDoc}
+         */
+        @Override
+        void execute(ExoContainer exoContainer) {
+          WebConferencingService webConferencingService = exoContainer.getComponentInstanceOfType(WebConferencingService.class);
+          onCall.set(isCallSubscriptionAllowed(webConferencingService, callId, userId));
+        }
+
+        /**
+         * {@inheritDoc}
+         */
+        @Override
+        void onContainerError(String error) {
+          LOG.warn(CONTAINER_ERROR + error + " (" + this.containerName + ") for subscription to " + callId);
+        }
+      }.run();
+      return onCall.get();
     }
 
     /**
