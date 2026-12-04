@@ -1504,15 +1504,16 @@
     };
 
     /**
-     * Add guest to call.
+     * Add guest to call. The invitation id of the call (optional) lets a guest who is not on the call add themselves.
      */
-    this.addGuest = function(id, guestId) {
+    this.addGuest = function(id, guestId, inviteId) {
       if (cometd) {
         var process = $.Deferred();
         var callProps = cometdParams({
           command : "add_guest",
           id : id,
-          guestId : guestId
+          guestId : guestId,
+          inviteId : inviteId
         });
         cometd.remoteCall("/webconferencing/calls", callProps, function(response) {
           var result = tryParseJson(response);
@@ -1630,7 +1631,7 @@
 		/**
 		 * Remove call in server side database.
 		 */
-		this.deleteCall = function(id, type) {
+		this.deleteCall = function(id, type, eventId) {
       if (type && typeof type === "string") {
         self.getProvider(type).then(provider => {
           if (provider.deleteCall) {
@@ -1641,7 +1642,11 @@
 
 			if (cometd) {
 				var process = $.Deferred();
-				var callProps = cometdParams({
+				var callProps = cometdParams(eventId ? {
+					command : "delete",
+					id : id,
+					eventId : eventId
+				} : {
 					command : "delete",
 					id : id
 				});
@@ -1899,6 +1904,9 @@
 			}
 		};
 
+		/**
+		 * @deprecated a page may not publish on a call channel: the publication is refused and the promise rejected.
+		 */
 		this.toCallUpdate = function(callId, data) {
 			var process = $.Deferred();
 			if (cometd) {

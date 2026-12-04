@@ -65,6 +65,10 @@ import org.exoplatform.container.xml.PropertiesParam;
 import org.exoplatform.container.xml.ValueParam;
 import org.exoplatform.services.listener.ListenerService;
 import org.exoplatform.services.security.IdentityConstants;
+import org.exoplatform.social.core.identity.model.Identity;
+import org.exoplatform.social.core.manager.IdentityManager;
+import org.exoplatform.social.core.space.model.Space;
+import org.exoplatform.social.core.space.spi.SpaceService;
 import org.exoplatform.web.security.codec.CodecInitializer;
 import org.exoplatform.webconferencing.dao.ParticipantDAO;
 import org.exoplatform.webconferencing.dao.StorageException;
@@ -94,6 +98,8 @@ class WebConferencingServiceMissedCallTest {
   private ListenerService        listenerService;
 
   private ParticipantDAO         participantsStorage;
+
+  private IdentityManager        identityManager;
 
   @BeforeEach
   void setUp() {
@@ -150,6 +156,11 @@ class WebConferencingServiceMissedCallTest {
                                                         callee);
     stubCallCreation();
     doReturn(space).when(service).spaceInfo("space1", CALL_ID);
+    // the caller is a member of the space, the only users who create its call
+    Space socialSpace = new Space();
+    service.spaceService = mock(SpaceService.class);
+    when(service.spaceService.getSpaceByPrettyName("space1")).thenReturn(socialSpace);
+    when(service.spaceService.isMember(socialSpace, CALLER)).thenReturn(true);
 
     CallInfo call = createStartedCall(WebConferencingService.OWNER_TYPE_SPACE, "space1");
 
@@ -168,6 +179,8 @@ class WebConferencingServiceMissedCallTest {
                                                              callee);
     stubCallCreation();
     doReturn(event).when(service).spaceEventInfo(eq("space1"), eq(CALL_ID), any(String[].class), any(String[].class));
+    // the caller hosts the personal event, the only user who creates its call
+    when(identityManager.getIdentity("space1")).thenReturn(new Identity("organization", CALLER));
 
     CallInfo call = createStartedCall(WebConferencingService.OWNER_TYPE_SPACEEVENT, "space1");
 
@@ -968,8 +981,9 @@ class WebConferencingServiceMissedCallTest {
     }
     listenerService = mock(ListenerService.class);
     participantsStorage = mock(ParticipantDAO.class);
+    identityManager = mock(IdentityManager.class);
     return spy(new WebConferencingService(null,
-                                          null,
+                                          identityManager,
                                           listenerService,
                                           null,
                                           null,
@@ -991,6 +1005,7 @@ class WebConferencingServiceMissedCallTest {
   private void stubCallCreation() throws Exception {
     doReturn(CALLER).when(service).currentUserId();
     doReturn(null).when(service).findGroupCallId(anyString());
+    doReturn(null).when(service).findCallById(anyString(), anyBoolean());
     doNothing().when(service).invalidateCall(anyString(), anyBoolean());
     doReturn(new LinkedHashSet<>()).when(service).createOrigins(anyString(), any(), any());
     doNothing().when(service).createCall(any(CallInfo.class));

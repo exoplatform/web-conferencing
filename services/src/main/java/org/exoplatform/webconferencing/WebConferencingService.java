@@ -52,6 +52,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -868,9 +869,8 @@ public class WebConferencingService implements Startable {
    * Gets the space event info for a requester, it will return actual event
    * participants at the moment of invocation. Even participants will be
    * resolved from the owner and given spaces' members plus given participants
-   * IDs. The details are given only to the host: a member of the host space,
-   * or the host user of a personal event; a given space the requester cannot
-   * view adds no member.
+   * IDs. The details are given only to a user who may change the event's web
+   * conference; a given space the requester cannot view adds no member.
    *
    * @param requester the name of the user asking
    * @param spaceIdentityId the space identity id
@@ -878,8 +878,9 @@ public class WebConferencingService implements Startable {
    * @param spacesPrettyName the Social spaces' pretty names for add its members as
    *          participants (attendees) to the event
    * @return the space event info, or {@code null} if the host is not found or
-   *         the requester is neither a member of the host
-   *         space nor the host user
+   *         the requester may not change the event's web conference: one who
+   *         may neither add content to the host space nor manage it, or who
+   *         may not create the events of the host user's calendars
    * @throws IdentityStateException the identity state exception
    * @throws StorageException the storage exception
    */
@@ -889,7 +890,7 @@ public class WebConferencingService implements Startable {
                                           String[] spacesPrettyName) throws IdentityStateException,
                                                                      StorageException {
     Identity host = socialIdentityManager.getIdentity(spaceIdentityId);
-    if (host == null || requester == null || !isEventHost(host, requester)) {
+    if (host == null || requester == null || !canHostEventCall(host, requester)) {
       return null;
     }
     List<String> viewableSpaces = new ArrayList<>();
@@ -906,15 +907,235 @@ public class WebConferencingService implements Startable {
   }
 
   /**
-   * Checks if the user hosts the event: a member of the host space, or the
-   * host user of a personal event.
+   * Tells whether a user may create or change the web conference of an event, as the agenda decides who creates and
+   * edits the events of a calendar: for a space event, one who may add content to the host space or who manages it;
+   * for a personal event, its host user or a colleague the host shared a calendar with for editing.
+   *
+   * @param host the identity hosting the event
+   * @param userName the user name
+   * @return <code>true</code> if the user may create or change the event's web conference
+   */
+  private boolean canHostEventCall(Identity host, String userName) {
+    if (host.isSpace()) {
+      Space space = spaceService.getSpaceByPrettyName(host.getRemoteId());
+      return space != null && (spaceService.canRedactOnSpace(space, userName) || spaceService.canManageSpace(space, userName));
+    }
+    return isEventHost(host, userName);
+  }
+
+  /**
+   * Tells whether the agenda lets a user create the events of a host user's calendars, which an edit share on one of
+   * them grants.
+   *
+   * @param host the user identity hosting the event
+   * @param userName the user name
+   * @return <code>true</code> if the user may create events in one of the host's calendars
+   */
+  private boolean canCreateEventsOf(Identity host, String userName) {
+    if (!host.isUser() || host.getId() == null) {
+      return false;
+    }
+    Identity user = socialIdentityManager.getOrCreateUserIdentity(userName);
+    if (user == null || user.getId() == null) {
+      return false;
+    }
+    long hostId = Long.parseLong(host.getId());
+    long userId = Long.parseLong(user.getId());
+    return canCreateEventIn(eventCalendarRights(), hostId, userId);
+  }
+
+  private boolean canCreateEventIn(EventCalendarRights rights, long hostId, long userId) {
+    try {
+      return rights.canCreateEventIn(hostId, userId);
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot read whether identity {} may create events of identity {}, read as not", userId, hostId, e);
+      return false;
+    }
+  }
+
+  /**
+   * Gets the rights over the events of the calendar add-on, found in the container each time: its Spring context
+   * starts after this service, and it may not be installed.
+   *
+   * @return the calendar add-on's rights, {@link EventCalendarRights#NONE} when it is not installed or cannot be
+   *         found, never <code>null</code>
+   */
+  EventCalendarRights eventCalendarRights() {
+    try {
+      EventCalendarRights rights = ExoContainerContext.getCurrentContainer().getComponentInstanceOfType(EventCalendarRights.class);
+      return rights == null ? EventCalendarRights.NONE : rights;
+    } catch (RuntimeException e) {
+      LOG.warn("Could not read the calendar add-on's rights over the events, read as none", e);
+      return EventCalendarRights.NONE;
+    }
+  }
+
+  /**
+   * Tells whether an event holds a call: one of the web conferences the calendar add-on gives the event links to it.
+   * A link is the call's when a provider reads the call's id out of it ({@link CallProvider#findCallId(String)});
+   * a link no provider reads names the call as its last path segment or as the whole value of one of its query
+   * parameters.
+   *
+   * @param rights the calendar add-on's rights
+   * @param eventId the event id
+   * @param callId the call id
+   * @return <code>true</code> if one of the event's web conferences links to the call
+   */
+  private boolean eventHoldsCall(EventCalendarRights rights, long eventId, String callId) {
+    return eventConferenceUrls(rights, eventId).stream().anyMatch(url -> linksToCall(url, callId));
+  }
+
+  private List<String> eventConferenceUrls(EventCalendarRights rights, long eventId) {
+    try {
+      List<String> urls = rights.eventConferenceUrls(eventId);
+      return urls == null ? Collections.emptyList() : urls;
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot read the web conferences of event {}", eventId, e);
+      return Collections.emptyList();
+    }
+  }
+
+  private boolean linksToCall(String url, String callId) {
+    if (StringUtils.isBlank(url) || StringUtils.isEmpty(callId)) {
+      return false;
+    }
+    boolean answered = false;
+    for (CallProvider registeredProvider : providers.values()) {
+      CallProvider provider = getProvider(registeredProvider.getType());
+      if (provider != null && provider.isActive()) {
+        String found = provider.findCallId(url);
+        if (found != null) {
+          if (found.equals(callId)) {
+            return true;
+          }
+          answered = true;
+        }
+      }
+    }
+    return !answered && linksTo(url, callId);
+  }
+
+  /**
+   * Tells whether a link names a call's id as a whole token, either as the last segment of its path or as the whole
+   * value of one of its query parameters.
+   */
+  static boolean linksTo(String url, String callId) {
+    return Pattern.compile("(^|[/=])" + Pattern.quote(callId) + "($|[?&#])").matcher(url).find();
+  }
+
+  /**
+   * Tells whether a user on a call may change it: update its information or participants, delete it or change its
+   * invitations. The call of an event is changed only by whoever may change the event's web conference, as it is
+   * created; any other call by anyone on it.
+   *
+   * @param call the call
+   * @param userId the user id, may be <code>null</code>
+   * @return <code>true</code> if the user may change the call
+   */
+  public boolean canChangeCall(CallInfo call, String userId) {
+    return canChangeCall(call, userId, null);
+  }
+
+  /**
+   * Tells whether a user on a call may change it, as {@link #canChangeCall(CallInfo, String)} does, for a change
+   * coming from an event of the agenda: the call of an event is then changed by whoever may change the event's web
+   * conference, and also by whoever the agenda lets edit that event, an event of the call's host one of whose web
+   * conferences links to the call.
+   *
+   * @param call the call
+   * @param userId the user id, may be <code>null</code>
+   * @param eventId the id of the agenda event the change comes from, <code>null</code> when it comes from none
+   * @return <code>true</code> if the user may change the call
+   */
+  public boolean canChangeCall(CallInfo call, String userId, String eventId) {
+    IdentityInfo owner = call.getOwner();
+    if (owner != null && OWNER_TYPE_SPACEEVENT.equals(owner.getType())) {
+      return canHostEventCall(owner.getId(), userId, eventId, call.getId());
+    }
+    return true;
+  }
+
+  /**
+   * Tells whether a user may create or change the web conference of the event hosted by an identity.
+   *
+   * @param hostIdentityId the id of the identity hosting the event
+   * @param userName the user name, may be <code>null</code>
+   * @param eventId the id of the agenda event the change comes from, <code>null</code> when it comes from none; an id
+   *          that is <code>0</code> (a date of a series not saved on its own) or not a number is not looked up
+   * @return <code>true</code> if the host exists and the user may create or change the event's web conference
+   */
+  private boolean canHostEventCall(String hostIdentityId, String userName, String eventId) {
+    return canHostEventCall(hostIdentityId, userName, eventId, null);
+  }
+
+  /**
+   * Tells whether a user may change the web conference of an event hosted by an identity, as
+   * {@link #canHostEventCall(String, String, String)} does, for an existing call: the event the change comes from
+   * gives its right only when one of its web conferences links to that call.
+   *
+   * @param hostIdentityId the id of the identity hosting the event
+   * @param userName the user name, may be <code>null</code>
+   * @param eventId the id of the agenda event the change comes from, <code>null</code> when it comes from none
+   * @param callId the id of the call changed, <code>null</code> for a call no web conference of the event links to
+   *          yet: a call the event creates, or an existing call given to the event's host
+   * @return <code>true</code> if the host exists and the user may change the event's web conference
+   */
+  private boolean canHostEventCall(String hostIdentityId, String userName, String eventId, String callId) {
+    if (userName == null) {
+      return false;
+    }
+    Identity host = socialIdentityManager.getIdentity(hostIdentityId);
+    if (host == null) {
+      return false;
+    }
+    // whoever may edit the event, or create events in the host's calendar: an event deleted meanwhile, or moved to
+    // another calendar by its save, still leaves the calendar rule
+    if (eventId != null && eventId.matches("[1-9]\\d{0,17}")
+        && canEditEventHoldingCall(host, Long.parseLong(eventId), userName, callId)) {
+      return true;
+    }
+    return canHostEventCall(host, userName);
+  }
+
+  /**
+   * Tells whether the calendar add-on lets a user edit an event of a calendar of the host, a user or a space: the
+   * creator of the event and the attendees it lets update it may, as well as whoever may edit its calendar. For an
+   * existing call, the add-on must also give the event a web conference linking to that call.
+   */
+  private boolean canEditEventHoldingCall(Identity host, long eventId, String userName, String callId) {
+    if (host.getId() == null) {
+      return false;
+    }
+    Identity user = socialIdentityManager.getOrCreateUserIdentity(userName);
+    if (user == null || user.getId() == null) {
+      return false;
+    }
+    long hostId = Long.parseLong(host.getId());
+    long userId = Long.parseLong(user.getId());
+    EventCalendarRights rights = eventCalendarRights();
+    return canUpdateEvent(rights, eventId, hostId, userId) && (callId == null || eventHoldsCall(rights, eventId, callId));
+  }
+
+  private boolean canUpdateEvent(EventCalendarRights rights, long eventId, long hostId, long userId) {
+    try {
+      return rights.canUpdateEvent(eventId, hostId, userId);
+    } catch (RuntimeException e) {
+      LOG.warn("Cannot read whether identity {} may edit event {}, read as not", userId, eventId, e);
+      return false;
+    }
+  }
+
+  /**
+   * Checks if the user hosts the event: a member of the host space, or, for a
+   * personal event, its host user or a colleague the host shared a calendar
+   * with for editing.
    */
   private boolean isEventHost(Identity host, String userName) {
     if (host.isSpace()) {
       Space space = spaceService.getSpaceByPrettyName(host.getRemoteId());
       return space != null && spaceService.isMember(space, userName);
     }
-    return userName.equals(host.getRemoteId());
+    return userName.equals(host.getRemoteId()) || canCreateEventsOf(host, userName);
   }
 
   /**
@@ -1097,7 +1318,9 @@ public class WebConferencingService implements Startable {
    * @param spaces the original spaces (pretty names collection) with members allowed for participating the call
    * @param start the start flag, if <code>true</code> then the call will be started (listeners will be notified)
    * @return the call info object of type {@link CallInfo}
-   * @throws CallArgumentException if call argument has wrong value (failed validation)
+   * @throws CallArgumentException if call argument has wrong value (failed validation), or the call of a space is
+   *           created by a user who is not in that space, or the call of an event by a user who may not change its web
+   *           conference
    * @throws StorageException if error reading, adding or updating call information in persistent storage
    * @throws IdentityStateException if error reading room member in Organization Service
    * @throws CallConflictException if such call already exists and has active state (started and/or running)
@@ -1118,6 +1341,47 @@ public class WebConferencingService implements Startable {
                                            IdentityStateException,
                                            CallConflictException,
                                            CallSettingsException {
+    return createCall(id, ownerId, ownerType, title, providerType, partIds, spaces, start, startDate, endDate, null);
+  }
+
+  /**
+   * Creates the call as {@link #createCall(String, String, String, String, String, Collection, Collection, boolean, Date, Date)}
+   * does, for a call created from an event of the agenda: the call of an event is then created by whoever the agenda
+   * lets edit that event.
+   *
+   * @param id the id
+   * @param ownerId the owner id
+   * @param ownerType the owner type
+   * @param title the title
+   * @param providerType the provider type
+   * @param partIds the participants
+   * @param spaces the spaces
+   * @param start the start flag
+   * @param startDate the start date
+   * @param endDate the end date
+   * @param eventId the id of the agenda event the call is created for, <code>null</code> when it is for none
+   * @return the call info
+   * @throws CallArgumentException as the method above
+   * @throws StorageException as the method above
+   * @throws IdentityStateException as the method above
+   * @throws CallConflictException as the method above
+   * @throws CallSettingsException as the method above
+   */
+  public CallInfo createCall(String id,
+                             String ownerId,
+                             String ownerType,
+                             String title,
+                             String providerType,
+                             Collection<String> partIds,
+                             Collection<String> spaces,
+                             boolean start,
+                             Date startDate,
+                             Date endDate,
+                             String eventId) throws CallArgumentException,
+                                           StorageException,
+                                           IdentityStateException,
+                                           CallConflictException,
+                                           CallSettingsException {
     final long opStart = System.currentTimeMillis();
     final String currentUserId = currentUserId();
 
@@ -1133,6 +1397,15 @@ public class WebConferencingService implements Startable {
               final boolean isRoom = OWNER_TYPE_CHATROOM.equals(ownerType);
               final boolean isGroup = isSpace || isRoom || isSpaceEvent;
 
+              // A space's call is created only by someone in the space, as every other action on it requires
+              if (isSpace && !isInSpace(ownerId, currentUserId)) {
+                throw new CallArgumentException("Not allowed to create a call for this space");
+              }
+              // An event's call is created only by whoever may change the event's web conference
+              if (isSpaceEvent && !canHostEventCall(ownerId, currentUserId, eventId)) {
+                throw new CallArgumentException("Not allowed to create a call for this event");
+              }
+
               // TODO find a way to create a call in a single transaction (everything including
               // cleanup/deletion of an outdated). As for this moment, it fails to create a new call if some
               // call ID was deleted prior. See comment for clearing storage session below in this method.
@@ -1143,6 +1416,10 @@ public class WebConferencingService implements Startable {
                 // it's group call
                 String prevId = findGroupCallId(ownerId);
                 if (prevId != null && !prevId.equals(id)) {
+                  // Only someone on the existing call replaces it
+                  if (!canReplaceCall(prevId, currentUserId, false)) {
+                    throw new CallConflictException("Call already created");
+                  }
                   // XXX For a case when some client failed to delete an existing (but outdated etc.) call but
                   // already starting a new one.
                   // It's SfB usecase when browser client failed to delete outdated call (browser/plugin
@@ -1152,7 +1429,10 @@ public class WebConferencingService implements Startable {
                 }
               }
 
-              // Ensure we can create this call
+              // Ensure we can create this call: an existing record of this ID is replaced only by someone on it
+              if (!canReplaceCall(id, currentUserId, true)) {
+                throw new CallConflictException("Call already created");
+              }
               invalidateCall(id, isGroup);
 
               IdentityInfo owner;
@@ -1288,7 +1568,8 @@ public class WebConferencingService implements Startable {
    * @param endDate the end date
    * @return the call info
    * @throws InvalidCallException the invalid call exception
-   * @throws CallArgumentException the call argument exception
+   * @throws CallArgumentException the call argument exception, or the call is given to a space the user is not in or
+   *           to an event whose web conference the user may not change
    * @throws CallSettingsException the call settings exception
    * @throws StorageException the storage exception
    * @throws CallNotFoundException the call not found exception
@@ -1304,6 +1585,48 @@ public class WebConferencingService implements Startable {
                              List<String> spaces,
                              Date startDate,
                              Date endDate) throws InvalidCallException,
+                                             CallArgumentException,
+                                             CallSettingsException,
+                                             StorageException,
+                                             CallNotFoundException,
+                                             IdentityStateException,
+                                             ParticipantNotFoundException {
+    return updateCall(callId, ownerId, newOwnerType, newTitle, newProviderType, partIds, spaces, startDate, endDate, null);
+  }
+
+  /**
+   * Updates the call as {@link #updateCall(String, String, String, String, String, List, List, Date, Date)} does, for
+   * an update coming from an event of the agenda: the call is then given to an event by whoever may create its web
+   * conference, and also by whoever the agenda lets edit that event.
+   *
+   * @param callId the call id
+   * @param ownerId the owner id
+   * @param newOwnerType the owner type
+   * @param newTitle the title
+   * @param newProviderType the provider type
+   * @param partIds the participants
+   * @param spaces the spaces
+   * @param startDate the start date
+   * @param endDate the end date
+   * @param eventId the id of the agenda event the update comes from, <code>null</code> when it comes from none
+   * @return the call info
+   * @throws InvalidCallException as the method above
+   * @throws CallArgumentException as the method above
+   * @throws CallSettingsException as the method above
+   * @throws StorageException as the method above
+   * @throws CallNotFoundException as the method above
+   * @throws IdentityStateException as the method above
+   */
+  public CallInfo updateCall(String callId,
+                             String ownerId,
+                             String newOwnerType,
+                             String newTitle,
+                             String newProviderType,
+                             List<String> partIds,
+                             List<String> spaces,
+                             Date startDate,
+                             Date endDate,
+                             String eventId) throws InvalidCallException,
                                              CallArgumentException,
                                              CallSettingsException,
                                              StorageException,
@@ -1331,6 +1654,28 @@ public class WebConferencingService implements Startable {
           title = currentCall.getTitle();
         }
   
+        // An update gives the call another owner of the same kind, and only for whom the creation of that owner's call
+        // is allowed: a one-to-one call to the user only, never another chat room's call
+        if (isValidId(ownerId)
+            && (!ownerId.equals(currentCall.getOwner().getId()) || !ownerType.equals(currentCall.getOwner().getType()))) {
+          String currentUserId = currentUserId();
+          if (!ownerType.equals(currentCall.getOwner().getType())) {
+            throw new CallArgumentException("Not allowed to change the kind of the call owner");
+          }
+          if (isUser && !ownerId.equals(currentUserId)) {
+            throw new CallArgumentException("Not allowed to give the call to this user");
+          }
+          if (isRoom) {
+            throw new CallArgumentException("Not allowed to give the call to another chat room");
+          }
+          if (isSpace && !isInSpace(ownerId, currentUserId)) {
+            throw new CallArgumentException("Not allowed to give the call to this space");
+          }
+          if (isSpaceEvent && !canHostEventCall(ownerId, currentUserId, eventId)) {
+            throw new CallArgumentException("Not allowed to give the call to this event");
+          }
+        }
+
         // Collecting the call data
         final IdentityInfo owner;
         if (isValidId(ownerId)) {
@@ -4939,6 +5284,175 @@ public class WebConferencingService implements Startable {
         throw new StorageException("Error creating call", pe);
       }
     }
+  }
+
+  /**
+   * Tells whether a user may replace the stored call of an ID: there is none, it is in an erroneous state (a record
+   * with a wrong owner or settings, which the creation removes), or the user is on it as a member, as
+   * {@link #isOnCallAsMember(CallInfo, String)} tells, and may change it, as {@link #canChangeCall(CallInfo, String)} tells: a
+   * guest of the call does not replace it, nor does an attendee of an event's call who may not change it. A call that the
+   * store fails to read is replaced only when the caller says so: the creation of a call of the same ID reads it
+   * again and removes nothing it cannot read, while the replacement of a group's previous call removes it.
+   *
+   * @param callId the call id
+   * @param userId the user creating a call of this id, <code>null</code> when no user is known
+   * @param unreadReplaceable whether a call that the store fails to read may be replaced
+   * @return <code>true</code> if the stored call of this ID, if any, may be replaced
+   * @throws StorageException if the call's identities or the user's admission on it cannot be read
+   */
+  protected boolean canReplaceCall(String callId, String userId, boolean unreadReplaceable) throws StorageException {
+    CallInfo existing;
+    try {
+      existing = findCallById(callId, true);
+    } catch (CallSettingsException | CallOwnerException e) {
+      LOG.warn("Call in erroneous state: " + callId, e);
+      return true;
+    } catch (StorageException e) {
+      LOG.warn("Error reading call by ID: " + callId, e);
+      return unreadReplaceable;
+    } catch (IdentityStateException e) {
+      throw new StorageException("Error reading call " + callId, e);
+    }
+    return existing == null
+        || (userId != null && isOnCallAsMember(existing, userId) && canChangeCall(existing, userId));
+  }
+
+  /**
+   * Tells whether a user is on a call: its owner, one of its participants (the members of a space, a chat room or a
+   * space event are participants of its call), or one admitted by {@link #isAdmittedOnCall(CallInfo, String)}.
+   *
+   * @param call the call
+   * @param userId the user id
+   * @return <code>true</code> if the user is on the call
+   * @throws StorageException if the call's origins cannot be read
+   */
+  public boolean isOnCall(CallInfo call, String userId) throws StorageException {
+    return isOwnerOrParticipant(call, userId) || isAdmittedOnCall(call, userId);
+  }
+
+  /**
+   * Tells whether a user is the owner of a call, a member of its group owner or one of its participants. Guests are
+   * participants of the call they were added to.
+   *
+   * @param call the call
+   * @param userId the user id
+   * @return <code>true</code> if the user is the owner, a member of the owner or a participant
+   */
+  public static boolean isOwnerOrParticipant(CallInfo call, String userId) {
+    return isOwnerOrMember(call, userId) || call.getParticipants().stream().anyMatch(p -> userId.equals(p.getId()));
+  }
+
+  /**
+   * Tells whether a user is on a call as more than a guest: as {@link #isOnCall(CallInfo, String)} tells, but not only
+   * as a guest the call's invitation added. A guest joins and leaves the call; it sends none of the commands that
+   * start, stop, delete or change it, nor adds someone else to it. A participant is a guest when the call holds them
+   * as a guest or when their stored row says so: a platform user the invitation added is read back with the call as a
+   * user, and only the stored row tells them apart.
+   *
+   * @param call the call
+   * @param userId the user id
+   * @return <code>true</code> if the user is on the call other than as a guest
+   * @throws StorageException if the call's origins or the user's participant row cannot be read
+   */
+  public boolean isOnCallAsMember(CallInfo call, String userId) throws StorageException {
+    return isOwnerOrMember(call, userId)
+        || (call.getParticipants().stream().anyMatch(p -> userId.equals(p.getId()) && !(p instanceof GuestInfo))
+            && !isStoredAsGuest(call.getId(), userId))
+        || isAdmittedOnCall(call, userId);
+  }
+
+  /**
+   * Tells whether the stored participant row of a user on a call says the user is a guest of it.
+   *
+   * @param callId the call id
+   * @param userId the user id
+   * @return <code>true</code> if the user's participant row on the call has the guest type
+   * @throws StorageException if the participant row cannot be read
+   */
+  private boolean isStoredAsGuest(String callId, String userId) throws StorageException {
+    try {
+      ParticipantEntity row = participantsStorage.find(new ParticipantId(userId, callId));
+      return row != null && GuestInfo.TYPE_NAME.equals(row.getType());
+    } catch (IllegalArgumentException | IllegalStateException | PersistenceException e) {
+      throw new StorageException("Error reading participant " + userId + " of call " + callId, e);
+    }
+  }
+
+  /**
+   * Tells whether a user is the owner of a call or a member of its group owner.
+   */
+  private static boolean isOwnerOrMember(CallInfo call, String userId) {
+    IdentityInfo owner = call.getOwner();
+    if (owner == null) {
+      return false;
+    }
+    return (OWNER_TYPE_USER.equals(owner.getType()) && userId.equals(owner.getId()))
+        || (owner.isGroup() && GroupInfo.class.cast(owner).getMembers().containsKey(userId));
+  }
+
+  /**
+   * Tells whether a user is admitted on a call without being its owner or a participant: the host of a space event
+   * (a member of the host space, or the host user of a personal event or a colleague the host shared a calendar with
+   * for editing), a manager or super manager of the space of a
+   * space call or of a space event's host space, who can edit its calendar in the agenda, and the users an unstarted
+   * one-to-one call was created for, who are its origins and not yet participants.
+   *
+   * @param call the call
+   * @param userId the user id
+   * @return <code>true</code> if the user is admitted on the call
+   * @throws StorageException if the call's origins cannot be read
+   */
+  public boolean isAdmittedOnCall(CallInfo call, String userId) throws StorageException {
+    IdentityInfo owner = call.getOwner();
+    if (owner == null) {
+      return false;
+    }
+    String ownerType = owner.getType();
+    if (OWNER_TYPE_SPACEEVENT.equals(ownerType)) {
+      Identity host = socialIdentityManager.getIdentity(owner.getId());
+      if (host != null && (isEventHost(host, userId) || (host.isSpace() && canManageSpace(host.getRemoteId(), userId)))) {
+        return true;
+      }
+    }
+    if (OWNER_TYPE_SPACE.equals(ownerType) && canManageSpace(owner.getId(), userId)) {
+      return true;
+    }
+    if (OWNER_TYPE_USER.equals(ownerType)) {
+      try {
+        return originsStorage.findCallOrigins(call.getId(), OWNER_TYPE_USER).stream().anyMatch(o -> userId.equals(o.getId()));
+      } catch (IllegalArgumentException | IllegalStateException | PersistenceException e) {
+        throw new StorageException("Error reading origins of call " + call.getId(), e);
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Tells whether a user is in a space: a member, a manager or a super manager of it.
+   *
+   * @param spacePrettyName the space pretty name
+   * @param userId the user id, may be <code>null</code>
+   * @return <code>true</code> if the space exists and the user is in it
+   */
+  private boolean isInSpace(String spacePrettyName, String userId) {
+    if (userId == null) {
+      return false;
+    }
+    Space space = spaceService.getSpaceByPrettyName(spacePrettyName);
+    return space != null && (spaceService.isMember(space, userId) || spaceService.canManageSpace(space, userId));
+  }
+
+  /**
+   * Tells whether a user manages a space as the agenda decides who edits its calendar: a manager of the space or a
+   * super manager of it.
+   *
+   * @param spacePrettyName the space pretty name
+   * @param userId the user id
+   * @return <code>true</code> if the space exists and the user manages it
+   */
+  private boolean canManageSpace(String spacePrettyName, String userId) {
+    Space space = spaceService.getSpaceByPrettyName(spacePrettyName);
+    return space != null && spaceService.canManageSpace(space, userId);
   }
 
   /**
