@@ -181,6 +181,7 @@ class WebConferencingServiceStorageErrorTest {
 
   @Test
   void addGuestReportsAFailedReadAsAStorageError() throws Exception {
+    doReturn("guest@acme.com").when(service).currentUserId();
     doReturn(null).when(service).userInfo("guest@acme.com");
     doReturn(newCall()).when(service).getCall(CALL_ID);
     PersistenceException failure = failOnFind(ParticipantEntity.class);

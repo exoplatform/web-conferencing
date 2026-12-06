@@ -25,6 +25,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
@@ -43,11 +44,11 @@ import org.exoplatform.services.security.ConversationState;
 
 /**
  * A one-to-one call keeps the owner and the participants it was created with:
- * its participants are neither rewritten nor extended, and its information is
- * not updated, by a participant of it, before anything is stored. The calls of
- * a chat room and of a space are updated as before. The call storage is
- * stubbed to accept the update, so a call that is not refused is seen going on
- * to it.
+ * its participants are neither rewritten nor extended, its information is not
+ * updated and nobody but the current user is added to it as a guest, by a
+ * participant of it, before anything is stored. The calls of a chat room and of
+ * a space are updated as before. The call storage is stubbed to accept the
+ * update, so a call that is not refused is seen going on to it.
  */
 class WebConferencingServiceOneToOneUpdateTest {
 
@@ -57,6 +58,8 @@ class WebConferencingServiceOneToOneUpdateTest {
 
   private static final String    NO_UPDATE           = "Not allowed to update a one-to-one call";
 
+  private static final String    NO_GUEST            = "Not allowed to add someone else to a one-to-one call";
+
   private WebConferencingService webConferencing;
 
   @BeforeEach
@@ -65,6 +68,7 @@ class WebConferencingServiceOneToOneUpdateTest {
     ConversationState.setCurrent(new ConversationState(new org.exoplatform.services.security.Identity("paul")));
     doReturn(new UserInfo("eve", "Eve", "Adams")).when(webConferencing).userInfo(anyString());
     doNothing().when(webConferencing).txUpdateParticipants(any(CallInfo.class), anyList());
+    doNothing().when(webConferencing).txAddParticipant(anyString(), any(UserInfo.class));
     doReturn(new LinkedHashSet<>()).when(webConferencing).createOrigins(anyString(), any(), any());
     doNothing().when(webConferencing).updateCallAndOrigins(any(CallInfo.class));
   }
@@ -157,6 +161,71 @@ class WebConferencingServiceOneToOneUpdateTest {
 
     assertEquals("Renamed", updated.getTitle());
     verify(webConferencing).updateCallAndOrigins(any(CallInfo.class));
+  }
+
+  @Test
+  void testAnotherUserIsNotAddedToAOneToOneCallAsGuest() throws Exception {
+    doReturn(oneToOne()).when(webConferencing).getCall(CALL_ID);
+
+    CallArgumentException refusal = assertThrows(CallArgumentException.class, () -> webConferencing.addGuest(CALL_ID, "eve"));
+
+    assertEquals(NO_GUEST, refusal.getMessage());
+    verify(webConferencing, never()).txAddParticipant(anyString(), any(UserInfo.class));
+  }
+
+  @Test
+  void testAnExternalGuestIsNotAddedToAOneToOneCallByAParticipant() throws Exception {
+    doReturn(null).when(webConferencing).userInfo("guest@acme.com");
+    doReturn(oneToOne()).when(webConferencing).getCall(CALL_ID);
+
+    CallArgumentException refusal = assertThrows(CallArgumentException.class,
+                                                 () -> webConferencing.addGuest(CALL_ID, "guest@acme.com"));
+
+    assertEquals(NO_GUEST, refusal.getMessage());
+    verify(webConferencing, never()).txAddParticipant(anyString(), any(UserInfo.class));
+  }
+
+  @Test
+  void testNoGuestIsAddedToAOneToOneCallWithoutASignedInUser() throws Exception {
+    ConversationState.setCurrent(null);
+    doReturn(oneToOne()).when(webConferencing).getCall(CALL_ID);
+
+    CallArgumentException refusal = assertThrows(CallArgumentException.class, () -> webConferencing.addGuest(CALL_ID, "paul"));
+
+    assertEquals(NO_GUEST, refusal.getMessage());
+    verify(webConferencing, never()).txAddParticipant(anyString(), any(UserInfo.class));
+  }
+
+  @Test
+  void testUserAddsThemselvesAsGuestOfAOneToOneCall() throws Exception {
+    doReturn(new UserInfo("paul", "Paul", "Jones")).when(webConferencing).userInfo("paul");
+    CallInfo call = oneToOne();
+    doReturn(call).when(webConferencing).getCall(CALL_ID);
+
+    assertSame(call, webConferencing.addGuest(CALL_ID, "paul"));
+
+    verify(webConferencing).txAddParticipant(eq(CALL_ID), any(UserInfo.class));
+  }
+
+  @Test
+  void testGuestOfAnotherIsAddedToAChatRoomCall() throws Exception {
+    doReturn(null).when(webConferencing).userInfo("guest@acme.com");
+    CallInfo room = callOf(group("room1", WebConferencingService.OWNER_TYPE_CHATROOM, "mary", "paul"));
+    doReturn(room).when(webConferencing).getCall(CALL_ID);
+
+    assertSame(room, webConferencing.addGuest(CALL_ID, "guest@acme.com"));
+
+    verify(webConferencing).txAddParticipant(eq(CALL_ID), any(UserInfo.class));
+  }
+
+  @Test
+  void testGuestOfAnotherIsAddedToASpaceCall() throws Exception {
+    CallInfo space = callOf(group("space1", WebConferencingService.OWNER_TYPE_SPACE, "mary", "paul"));
+    doReturn(space).when(webConferencing).getCall(CALL_ID);
+
+    assertSame(space, webConferencing.addGuest(CALL_ID, "eve"));
+
+    verify(webConferencing).txAddParticipant(eq(CALL_ID), any(UserInfo.class));
   }
 
   private void verifyNothingStored() throws Exception {

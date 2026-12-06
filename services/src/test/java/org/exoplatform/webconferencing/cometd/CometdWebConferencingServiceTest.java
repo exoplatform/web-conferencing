@@ -276,6 +276,19 @@ public class CometdWebConferencingServiceTest {
   }
 
   @Test
+  public void testAdditionOfAGuestToAOneToOneCallIsAnsweredAsAClientError() throws Exception {
+    CallInfo call = callOf(new UserInfo(OTHER_USER, "Mary", "Smith"));
+    call.addParticipant(new UserInfo(SESSION_USER, "John", "Doe"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    String refusal = "Not allowed to add someone else to a one-to-one call";
+    when(webConferencing.addGuest(eq(CALL_ID), anyString())).thenThrow(new CallArgumentException(refusal));
+
+    runCallCommand(SESSION_USER, "add_guest", Map.of("guestId", "eve"));
+
+    verify(caller).failure(ErrorInfo.clientError(refusal).asJSON());
+  }
+
+  @Test
   public void testReadOfACallByAUserWhoIsNotOnItIsRefused() throws Exception {
     CallInfo call = callOf(spaceWithMembers("mary"));
     when(webConferencing.getCall(CALL_ID)).thenReturn(call);

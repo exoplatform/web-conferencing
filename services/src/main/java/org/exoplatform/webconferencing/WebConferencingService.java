@@ -2226,7 +2226,7 @@ public class WebConferencingService implements Startable {
 
   /**
    * Adds the guest to call.
-   * Adds guest as a participant to the call.
+   * Adds guest as a participant to the call. The guest of a one-to-one call can only be the current user.
    *
    * @param callIId the call id
    * @param guestId the guest id
@@ -2235,15 +2235,23 @@ public class WebConferencingService implements Startable {
    * @throws CallNotFoundException the call not found exception
    * @throws InvalidCallException the invalid call exception
    * @throws IdentityStateException the identity state exception
+   * @throws CallArgumentException if the call is a one-to-one call and the guest is not the current user
    */
   public CallInfo addGuest(String callIId, String guestId) throws StorageException,
                                                       CallNotFoundException,
                                                       InvalidCallException,
-                                                      IdentityStateException {
+                                                      IdentityStateException,
+                                                      CallArgumentException {
     UserInfo userInfo = userInfo(guestId);
     GuestInfo guestInfo = userInfo == null ? new GuestInfo(guestId) : new GuestInfo(userInfo);
     CallInfo call = getCall(callIId);
     if (call != null) {
+      if (OWNER_TYPE_USER.equals(call.getOwner().getType())) {
+        String currentUserId = currentUserId();
+        if (currentUserId == null || !currentUserId.equals(guestId)) {
+          throw new CallArgumentException("Not allowed to add someone else to a one-to-one call");
+        }
+      }
       try {
         txAddParticipant(callIId, guestInfo);
       } catch (IllegalArgumentException | IllegalStateException | PersistenceException e) {

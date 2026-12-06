@@ -2326,7 +2326,7 @@ public class CometdWebConferencingService implements Startable {
                           try {
                             CallInfo call = webConferencing.addGuest(id, guestId);
                             caller.result(asJSON(call));
-                          } catch (CallNotFoundException | IdentityStateException e) {
+                          } catch (CallNotFoundException | IdentityStateException | CallArgumentException e) {
                             caller.failure(ErrorInfo.clientError(e.getMessage()).asJSON());
                           } catch (Throwable e) {
                             LOG.error("Error adding guest to call '" + id + "' by '" + currentUserId + "'", e);
