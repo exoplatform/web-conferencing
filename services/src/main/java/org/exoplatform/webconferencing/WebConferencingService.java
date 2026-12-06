@@ -1318,7 +1318,8 @@ public class WebConferencingService implements Startable {
    * @param spaces the original spaces (pretty names collection) with members allowed for participating the call
    * @param start the start flag, if <code>true</code> then the call will be started (listeners will be notified)
    * @return the call info object of type {@link CallInfo}
-   * @throws CallArgumentException if call argument has wrong value (failed validation), or the call of a space is
+   * @throws CallArgumentException if call argument has wrong value (failed validation), or a one-to-one call is
+   *           created by a user other than its owner or who is not among its participants, or the call of a space is
    *           created by a user who is not in that space, or the call of an event by a user who may not change its web
    *           conference
    * @throws StorageException if error reading, adding or updating call information in persistent storage
@@ -1397,6 +1398,15 @@ public class WebConferencingService implements Startable {
               final boolean isRoom = OWNER_TYPE_CHATROOM.equals(ownerType);
               final boolean isGroup = isSpace || isRoom || isSpaceEvent;
 
+              // A one-to-one call is created only by its owner, who is one of its participants
+              if (isUser) {
+                if (!ownerId.equals(currentUserId)) {
+                  throw new CallArgumentException("Not allowed to create a call for this user");
+                }
+                if (partIds == null || !partIds.contains(currentUserId)) {
+                  throw new CallArgumentException("Not allowed to create a call the user is not on");
+                }
+              }
               // A space's call is created only by someone in the space, as every other action on it requires
               if (isSpace && !isInSpace(ownerId, currentUserId)) {
                 throw new CallArgumentException("Not allowed to create a call for this space");

@@ -354,6 +354,7 @@ class WebConferencingServiceStorageErrorTest {
    */
   @Test
   void createCallToleratesAFailedCheckOfAnExistingCall() throws Exception {
+    doReturn(JOHN.getId()).when(service).currentUserId();
     doReturn(JOHN).when(service).userInfo(JOHN.getId());
     doReturn(MARY).when(service).userInfo(MARY.getId());
     doReturn(mock(CallProvider.class)).when(service).getProvider(PROVIDER);
