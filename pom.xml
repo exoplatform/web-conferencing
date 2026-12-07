@@ -57,7 +57,7 @@
     <!-- documents provides the transcript chapters and speakers the recordings tool lists -->
     <addon.exo.documents.version>7.3.x-SNAPSHOT</addon.exo.documents.version>
     <!-- agenda tells who may create the events of a user's calendar, who may edit an event and what conferences an event holds, which the call of an event follows -->
-    <addon.exo.agenda.version>7.3.x-maintenance-SNAPSHOT</addon.exo.agenda.version>
+    <addon.exo.agenda.version>7.3.x-SNAPSHOT</addon.exo.agenda.version>
 
     <!-- Sonar properties -->
     <sonar.organization>exoplatform</sonar.organization>
