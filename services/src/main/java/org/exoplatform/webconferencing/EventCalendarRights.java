@@ -21,9 +21,13 @@ package org.exoplatform.webconferencing;
 import java.util.List;
 
 /**
- * The rights over the events of a calendar that the call of an event, a personal or a space event, follows, read from
- * the calendar add-on (the agenda) when it is installed. The service names no type of that add-on: it loads without
- * it, and then gets {@link #NONE}, which leaves the call of an event to its host.
+ * The rights over the events of a calendar that the call of an event, a personal or a space event, follows. The
+ * calendar add-on (the agenda) implements this interface in its own context, and the web conferencing service finds
+ * that implementation in the container each time it needs it. The service names no type of that add-on: it loads
+ * without it, and, with no implementation installed, gets {@link #NONE}, which leaves the call of an event to its host.
+ * <p>
+ * An implementation is a non-final class that carries <code>@Service</code> directly and a bean name of its own,
+ * because the Kernel bridge exports only such beans to the other contexts, and skips one whose name a context holds.
  */
 public interface EventCalendarRights {
 
