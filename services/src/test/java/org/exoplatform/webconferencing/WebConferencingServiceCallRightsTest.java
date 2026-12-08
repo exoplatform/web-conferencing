@@ -812,12 +812,13 @@ class WebConferencingServiceCallRightsTest {
   }
 
   private void createOneToOneCall(String id) throws Exception {
+    String userId = ConversationState.getCurrent().getIdentity().getUserId();
     webConferencing.createCall(id,
-                               "mary",
+                               userId,
                                WebConferencingService.OWNER_TYPE_USER,
                                "Call",
                                "jitsi",
-                               List.of("mary", "paul"),
+                               List.of(userId, "peer"),
                                List.of(),
                                true,
                                new Date(),

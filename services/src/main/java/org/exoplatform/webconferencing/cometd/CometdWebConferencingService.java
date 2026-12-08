@@ -103,6 +103,7 @@ import org.exoplatform.services.security.ConversationState;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityConstants;
 import org.exoplatform.services.security.IdentityRegistry;
+import org.exoplatform.webconferencing.CallArgumentException;
 import org.exoplatform.webconferencing.CallInfo;
 import org.exoplatform.webconferencing.CallInfoException;
 import org.exoplatform.webconferencing.CallNotFoundException;
@@ -2225,7 +2226,7 @@ public class CometdWebConferencingService implements Startable {
                               List<String> participants = asList(participantsJson, String.class);
                               CallInfo call = webConferencing.updateParticipants(id, participants);
                               caller.result(asJSON(call));
-                            } catch (CallNotFoundException e) {
+                            } catch (CallNotFoundException | CallArgumentException e) {
                               caller.failure(ErrorInfo.clientError(e.getMessage()).asJSON());
                             } catch (Throwable e) {
                               LOG.error("Error updating call participants '" + id + "' by '" + currentUserId + "'", e);
@@ -2325,7 +2326,7 @@ public class CometdWebConferencingService implements Startable {
                           try {
                             CallInfo call = webConferencing.addGuest(id, guestId);
                             caller.result(asJSON(call));
-                          } catch (CallNotFoundException | IdentityStateException e) {
+                          } catch (CallNotFoundException | IdentityStateException | CallArgumentException e) {
                             caller.failure(ErrorInfo.clientError(e.getMessage()).asJSON());
                           } catch (Throwable e) {
                             LOG.error("Error adding guest to call '" + id + "' by '" + currentUserId + "'", e);
