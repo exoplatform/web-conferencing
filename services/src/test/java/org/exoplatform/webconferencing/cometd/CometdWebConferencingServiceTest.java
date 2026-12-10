@@ -69,6 +69,7 @@ import org.exoplatform.services.cache.CacheService;
 import org.exoplatform.services.organization.OrganizationService;
 import org.exoplatform.services.security.Identity;
 import org.exoplatform.services.security.IdentityRegistry;
+import org.exoplatform.webconferencing.CallArgumentException;
 import org.exoplatform.webconferencing.CallInfo;
 import org.exoplatform.webconferencing.GroupInfo;
 import org.exoplatform.webconferencing.GuestInfo;
@@ -259,6 +260,32 @@ public class CometdWebConferencingServiceTest {
 
     verify(caller).failure(UNAUTHORIZED);
     verify(webConferencing, never()).updateParticipants(anyString(), any());
+  }
+
+  @Test
+  public void testUpdateOfTheParticipantsOfAOneToOneCallIsAnsweredAsAClientError() throws Exception {
+    CallInfo call = callOf(new UserInfo(OTHER_USER, "Mary", "Smith"));
+    call.addParticipant(new UserInfo(SESSION_USER, "John", "Doe"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    String refusal = "Not allowed to change the participants of a one-to-one call";
+    when(webConferencing.updateParticipants(eq(CALL_ID), any())).thenThrow(new CallArgumentException(refusal));
+
+    runCallCommand(SESSION_USER, "update", Map.of("participants", new Object[] { OTHER_USER, SESSION_USER, "eve" }));
+
+    verify(caller).failure(ErrorInfo.clientError(refusal).asJSON());
+  }
+
+  @Test
+  public void testAdditionOfAGuestToAOneToOneCallIsAnsweredAsAClientError() throws Exception {
+    CallInfo call = callOf(new UserInfo(OTHER_USER, "Mary", "Smith"));
+    call.addParticipant(new UserInfo(SESSION_USER, "John", "Doe"));
+    when(webConferencing.getCall(CALL_ID)).thenReturn(call);
+    String refusal = "Not allowed to add someone else to a one-to-one call";
+    when(webConferencing.addGuest(eq(CALL_ID), anyString())).thenThrow(new CallArgumentException(refusal));
+
+    runCallCommand(SESSION_USER, "add_guest", Map.of("guestId", "eve"));
+
+    verify(caller).failure(ErrorInfo.clientError(refusal).asJSON());
   }
 
   @Test

@@ -1314,7 +1314,8 @@ public class WebConferencingService implements Startable {
    * @param spaces the original spaces (pretty names collection) with members allowed for participating the call
    * @param start the start flag, if <code>true</code> then the call will be started (listeners will be notified)
    * @return the call info object of type {@link CallInfo}
-   * @throws CallArgumentException if call argument has wrong value (failed validation), or the call of a space is
+   * @throws CallArgumentException if call argument has wrong value (failed validation), or a one-to-one call is
+   *           created by a user other than its owner or who is not among its participants, or the call of a space is
    *           created by a user who is not in that space, or the call of an event by a user who may not change its web
    *           conference
    * @throws StorageException if error reading, adding or updating call information in persistent storage
@@ -1393,6 +1394,15 @@ public class WebConferencingService implements Startable {
               final boolean isRoom = OWNER_TYPE_CHATROOM.equals(ownerType);
               final boolean isGroup = isSpace || isRoom || isSpaceEvent;
 
+              // A one-to-one call is created only by its owner, who is one of its participants
+              if (isUser) {
+                if (!ownerId.equals(currentUserId)) {
+                  throw new CallArgumentException("Not allowed to create a call for this user");
+                }
+                if (partIds == null || !partIds.contains(currentUserId)) {
+                  throw new CallArgumentException("Not allowed to create a call the user is not on");
+                }
+              }
               // A space's call is created only by someone in the space, as every other action on it requires
               if (isSpace && !isInSpace(ownerId, currentUserId)) {
                 throw new CallArgumentException("Not allowed to create a call for this space");
@@ -1564,8 +1574,9 @@ public class WebConferencingService implements Startable {
    * @param endDate the end date
    * @return the call info
    * @throws InvalidCallException the invalid call exception
-   * @throws CallArgumentException the call argument exception, or the call is given to a space the user is not in or
-   *           to an event whose web conference the user may not change
+   * @throws CallArgumentException the call argument exception, or the call is a one-to-one call, which is not
+   *           updated, or the call is given to a space the user is not in or to an event whose web conference the
+   *           user may not change
    * @throws CallSettingsException the call settings exception
    * @throws StorageException the storage exception
    * @throws CallNotFoundException the call not found exception
@@ -1632,6 +1643,10 @@ public class WebConferencingService implements Startable {
     if (isValidId(callId)) {
       CallInfo currentCall = getCall(callId);
       if (currentCall != null) {
+        // A one-to-one call keeps the owner and the participants it was created with
+        if (OWNER_TYPE_USER.equals(currentCall.getOwner().getType())) {
+          throw new CallArgumentException("Not allowed to update a one-to-one call");
+        }
         final String ownerType;
         if (isNotNullArg(newOwnerType)) {
           ownerType = newOwnerType;
@@ -1651,15 +1666,12 @@ public class WebConferencingService implements Startable {
         }
   
         // An update gives the call another owner of the same kind, and only for whom the creation of that owner's call
-        // is allowed: a one-to-one call to the user only, never another chat room's call
+        // is allowed: never another chat room's call
         if (isValidId(ownerId)
             && (!ownerId.equals(currentCall.getOwner().getId()) || !ownerType.equals(currentCall.getOwner().getType()))) {
           String currentUserId = currentUserId();
           if (!ownerType.equals(currentCall.getOwner().getType())) {
             throw new CallArgumentException("Not allowed to change the kind of the call owner");
-          }
-          if (isUser && !ownerId.equals(currentUserId)) {
-            throw new CallArgumentException("Not allowed to give the call to this user");
           }
           if (isRoom) {
             throw new CallArgumentException("Not allowed to give the call to another chat room");
@@ -2138,10 +2150,12 @@ public class WebConferencingService implements Startable {
    * @throws CallNotFoundException the call not found exception
    * @throws InvalidCallException the invalid call exception
    * @throws StorageException the storage exception
+   * @throws CallArgumentException if the call is a one-to-one call, whose participants are those it was created with
    */
   public CallInfo updateParticipants(String callId, List<String> partIds) throws CallNotFoundException,
                                                                            InvalidCallException,
-                                                                           StorageException {
+                                                                           StorageException,
+                                                                           CallArgumentException {
 
     if (partIds == null || partIds.isEmpty()) {
       throw new IllegalArgumentException("Participants cannot be null or empty");
@@ -2160,6 +2174,10 @@ public class WebConferencingService implements Startable {
     try {
       CallInfo call = findCallById(callId, false); // don't read participants and add all new below
       if (call != null) {
+        // A one-to-one call keeps the owner and the participants it was created with
+        if (OWNER_TYPE_USER.equals(call.getOwner().getType())) {
+          throw new CallArgumentException("Not allowed to change the participants of a one-to-one call");
+        }
         try {
           txUpdateParticipants(call, userInfos);
         } catch (IllegalArgumentException | IllegalStateException | PersistenceException e) {
@@ -2204,7 +2222,7 @@ public class WebConferencingService implements Startable {
 
   /**
    * Adds the guest to call.
-   * Adds guest as a participant to the call.
+   * Adds guest as a participant to the call. The guest of a one-to-one call can only be the current user.
    *
    * @param callIId the call id
    * @param guestId the guest id
@@ -2213,15 +2231,23 @@ public class WebConferencingService implements Startable {
    * @throws CallNotFoundException the call not found exception
    * @throws InvalidCallException the invalid call exception
    * @throws IdentityStateException the identity state exception
+   * @throws CallArgumentException if the call is a one-to-one call and the guest is not the current user
    */
   public CallInfo addGuest(String callIId, String guestId) throws StorageException,
                                                       CallNotFoundException,
                                                       InvalidCallException,
-                                                      IdentityStateException {
+                                                      IdentityStateException,
+                                                      CallArgumentException {
     UserInfo userInfo = userInfo(guestId);
     GuestInfo guestInfo = userInfo == null ? new GuestInfo(guestId) : new GuestInfo(userInfo);
     CallInfo call = getCall(callIId);
     if (call != null) {
+      if (OWNER_TYPE_USER.equals(call.getOwner().getType())) {
+        String currentUserId = currentUserId();
+        if (currentUserId == null || !currentUserId.equals(guestId)) {
+          throw new CallArgumentException("Not allowed to add someone else to a one-to-one call");
+        }
+      }
       try {
         txAddParticipant(callIId, guestInfo);
       } catch (IllegalArgumentException | IllegalStateException | PersistenceException e) {
