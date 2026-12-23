@@ -23,6 +23,8 @@ const BLANK_CHECK_MS = 50;
 // How long before the end of the call's time the buttons already there are asked for
 const NEARLY_OVER_MS = 500;
 const BLOCKED_MESSAGE = 'Call window blocked';
+// The latest call being prepared in each window, by window name: the card of a person may be drawn again meanwhile
+const preparedCalls = new Map();
 
 /**
  * Settles as the given promise does, or is rejected once the delay is over.
@@ -58,9 +60,11 @@ export function isWindowBlocked(error) {
 
 /**
  * Starts a call from a click or a key press. The call window is opened at once, while the browser still allows it, says
- * that the call is being prepared, and gets its address once the call buttons of the connectors are loaded. A window showing the page of the call, loading or
- * in the call, is only focused; any other window is blanked, then the call is started in it. This includes the page of an
- * ended call, or of one which failed to start and hid its loader.
+ * that the call is being prepared, and gets its address once the call buttons of the connectors are loaded. A window
+ * showing the page of the call, loading or in the call, is only focused; any other window is blanked, then the call is
+ * started in it. This includes the page of an ended call, or of one which failed to start and hid its loader. While a
+ * call is being prepared in a window left open, and until its page shows once the connector has started it, that window
+ * is only focused; once it is closed, the call is prepared again and the latest attempt alone reports its failure.
  *
  * @param {Object} options the call to start
  * @param {String} options.windowName name of the call window
@@ -70,15 +74,22 @@ export function isWindowBlocked(error) {
  * @param {Function} options.loadCallButtons returns a promise of the call buttons, the one to start first; it is given a
  *          promise resolved when the time to start the call is nearly over
  * @param {Function} options.onFailure called when the call is known not to start
- * @returns {Promise} resolved once the call is requested or given up
+ * @returns {Promise} resolved once the call is requested or given up, the same one while that call is being prepared
  */
 export function launchCall({windowName, callId, preparing, loadCallButtons, onFailure}) {
+  const prepared = preparedCalls.get(windowName);
+  if (prepared && !prepared.callWindow.closed && (!prepared.started || isBlankWindow(prepared.callWindow))) {
+    prepared.callWindow.focus();
+    return prepared.launch;
+  }
+  preparedCalls.delete(windowName);
   const callWindow = window.open('', windowName);
   if (!callWindow) {
     onFailure(new Error(BLOCKED_MESSAGE));
     return Promise.resolve();
   }
-  if (isBlankWindow(callWindow)) {
+  const alreadyBlank = isBlankWindow(callWindow);
+  if (alreadyBlank) {
     showPreparing(callWindow, preparing);
   } else {
     callWindow.focus();
@@ -87,27 +98,50 @@ export function launchCall({windowName, callId, preparing, loadCallButtons, onFa
     }
   }
   const nearlyOver = new Promise(resolve => window.setTimeout(resolve, CALL_TIMEOUT_MS - NEARLY_OVER_MS));
-  return withTimeout(loadCallButtons(nearlyOver), CALL_TIMEOUT_MS)
+  const call = {callWindow};
+  preparedCalls.set(windowName, call);
+  call.launch = withTimeout(loadCallButtons(nearlyOver), CALL_TIMEOUT_MS)
     .then(callButtons => !callWindow.closed
       && blankWindow(callWindow).then(() => {
         if (callWindow.closed) {
           return null;
         }
         // a connector gives the window its address only after its own requests
-        showPreparing(callWindow, preparing);
+        if (!alreadyBlank) {
+          showPreparing(callWindow, preparing);
+        }
         return startIn(callWindow, callButtons);
+      }).then(() => {
+        call.started = true;
       }))
     .catch(error => {
       if (!callWindow.closed && isBlankWindow(callWindow)) {
         callWindow.close();
       }
-      onFailure(error);
+      if (preparedCalls.get(windowName) === call) {
+        onFailure(error);
+      }
+    })
+    .finally(() => {
+      // a started call is kept: its window stays blank until the connector gives it its address
+      if (!call.started && preparedCalls.get(windowName) === call) {
+        preparedCalls.delete(windowName);
+      }
     });
+  return call.launch;
 }
 
 // Writes into the blank call window that the call is being prepared, and for whom once the name is known. The elements
 // are built here and get text only: nothing is requested, and no value is read as markup
-function showPreparing(callWindow, {message, personName}) {
+function showPreparing(callWindow, preparing) {
+  try {
+    writePreparing(callWindow, preparing);
+  } catch (e) {
+    // the text is only information: the call starts without it
+  }
+}
+
+function writePreparing(callWindow, {message, personName}) {
   const page = callWindow.document;
   page.title = message;
   page.documentElement.lang = document.documentElement.lang;

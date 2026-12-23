@@ -227,7 +227,7 @@ export default {
           ? Promise.reject(new Error('A connector of the person did not load'))
           : Promise.resolve();
       }
-      // counted from the answer about the person, which a connector needs before it asks for the links
+      // counted once the connectors are loaded and the person is known: a connector asks for the links after that answer
       return Promise.resolve(context.details())
         .then(() => withTimeout(Promise.all(links), LINK_WAIT_MS))
         .then(given => {

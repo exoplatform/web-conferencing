@@ -87,34 +87,36 @@ export default {
       }).catch(() => null); // the click reports the failure
     },
     start() {
-      if (!this.pending) {
-        this.pending = true;
-        launchCall({
-          windowName: this.windowName,
-          callId: this.callId,
-          preparing: {message: this.$t('webconferencing.preparingCall'), personName: this.personName},
-          loadCallButtons: nearlyOver => {
-            const load = () => this.loadRealButton(nearlyOver);
-            let tapOver = false;
-            nearlyOver.then(() => tapOver = true);
-            // a build given up while the tap still waits for it is made again, within the time of the tap
-            return load().catch(error => {
-              if (error.message === 'Timed out' && !tapOver) {
-                return load();
-              }
-              throw error;
-            }).then(button => {
-              this.realButton = button;
-              this.swapLater();
-              return button.getCallButtons();
-            });
-          },
-          onFailure: error => this.showFailure(error),
-        }).finally(() => {
+      this.pending = true;
+      const launch = this.launch = launchCall({
+        windowName: this.windowName,
+        callId: this.callId,
+        preparing: {message: this.$t('webconferencing.preparingCall'), personName: this.personName},
+        loadCallButtons: nearlyOver => {
+          const load = () => this.loadRealButton(nearlyOver);
+          let tapOver = false;
+          nearlyOver.then(() => tapOver = true);
+          // a build which reaches its own time limit while the tap still waits for it is made again, once
+          return load().catch(error => {
+            if (error.message === 'Timed out' && !tapOver) {
+              return load();
+            }
+            throw error;
+          }).then(button => {
+            this.realButton = button;
+            this.swapLater();
+            return button.getCallButtons();
+          });
+        },
+        onFailure: this.showFailure,
+      });
+      launch.finally(() => {
+        // a closed window tapped again starts another launch
+        if (launch === this.launch) {
           this.pending = false;
           this.swapLater();
-        });
-      }
+        }
+      });
       this.releasePointer();
     },
     holdPointer(event) {
