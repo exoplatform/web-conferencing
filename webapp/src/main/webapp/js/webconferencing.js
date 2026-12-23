@@ -2095,12 +2095,14 @@
               if (!providerWait) {
                 return loading;
               }
-              // for a caller which gives a wait, a provider which does not load in time is left out
+              // for a caller which gives a wait, a provider which does not load in time is returned as not initialized,
+              // with what the server says of it
+              const notLoaded = {configured: configured, active: config.active, isInitialized: false, notLoaded: true};
               const tooLate = new Promise(resolve => window.setTimeout(resolve, providerWait));
-              return Promise.race([loading, tooLate]).catch(() => null);
+              return Promise.race([loading, tooLate]).then(provider => provider || notLoaded, () => notLoaded);
             })
           ).then(providers => {
-            allProviders.resolve(providers.filter(provider => provider));
+            allProviders.resolve(providers);
           });
         }, err => allProviders.reject(err));
       });
