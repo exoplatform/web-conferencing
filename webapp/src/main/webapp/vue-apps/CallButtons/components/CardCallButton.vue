@@ -54,6 +54,10 @@ export default {
       type: String,
       required: true
     },
+    personName: {
+      type: Function,
+      required: true
+    },
     loadRealButton: {
       type: Function,
       required: true
@@ -88,6 +92,7 @@ export default {
         launchCall({
           windowName: this.windowName,
           callId: this.callId,
+          preparing: {message: this.$t('webconferencing.preparingCall'), personName: this.personName},
           loadCallButtons: nearlyOver => {
             const load = () => this.loadRealButton(nearlyOver);
             let tapOver = false;
