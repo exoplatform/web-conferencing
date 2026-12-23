@@ -30,11 +30,14 @@
 import Dropdown from './Dropdown.vue';
 import menuItems from './MenuItems.vue';
 import singlebtn from './SingleButton.vue';
+import {withTimeout} from '../CallLauncher.js';
 
 // Behind the plain button of a user card, how long the other connectors are waited for once one gave its button
 const LATE_CONNECTOR_WAIT_MS = 4000;
 // How long the plain button of a user card waits for each connector to load
 const CARD_PROVIDER_WAIT_MS = 7000;
+// Behind the plain button of a user card, how long the links of the person are waited for
+const LINK_WAIT_MS = 4000;
 
 export default {
   name: 'CallButtons',
@@ -184,13 +187,19 @@ export default {
           const buildCount = ++this.buildCount;
           const providerWait = this.params && this.params.behindCardButton && CARD_PROVIDER_WAIT_MS;
           webConferencing.getAllProviders(id, null, providerWait).then(providers => {
-            const connectorButtons = providers.filter(provider => provider.isInitialized && provider.configured)
-              .map(provider => new Promise(resolve => resolve(provider.callButton(context)))
-                .then(components => {
-                  callButtons.push(...components);
-                })
-                .catch(error => this.log.warn(`Error building the call button of ${provider.getType()}`, error)));
-            this.showWhenReady(connectorButtons, callButtons, buildCount);
+            const connectors = providers.filter(provider => provider.isInitialized && provider.configured);
+            const connectorButtons = connectors.map(provider => new Promise(resolve => resolve(provider.callButton(context)))
+              .then(components => {
+                callButtons.push(...components);
+                return true;
+              })
+              .catch(error => {
+                this.log.warn(`Error building the call button of ${provider.getType()}`, error);
+                return false;
+              }));
+            const linksReady = this.params && this.params.behindCardButton
+              && this.waitForLinks(context, providers, connectors, connectorButtons);
+            this.showWhenReady(connectorButtons, callButtons, buildCount, linksReady);
           }).catch(error => {
             this.log.error('Error reading the call providers', error);
             this.fireFirstCreated();
@@ -209,7 +218,25 @@ export default {
         this.log.error('Error building call buttons', err);
       }
     },
-    showWhenReady(connectorButtons, callButtons, buildCount) {
+    // A connector which starts no call itself holds links of the person, and is configured only when there is one: while
+    // it has not given them, no call starts, as the call may belong on a link. One which did not load may hold them too.
+    waitForLinks(context, providers, connectors, connectorButtons) {
+      const links = connectorButtons.filter((button, index) => !connectors[index].startCall);
+      if (!links.length) {
+        return providers.some(provider => provider.notLoaded && provider.configured && provider.active)
+          ? Promise.reject(new Error('A connector of the person did not load'))
+          : Promise.resolve();
+      }
+      // counted from the answer about the person, which a connector needs before it asks for the links
+      return Promise.resolve(context.details())
+        .then(() => withTimeout(Promise.all(links), LINK_WAIT_MS))
+        .then(given => {
+          if (!given.every(Boolean)) {
+            throw new Error('No link given');
+          }
+        });
+    },
+    showWhenReady(connectorButtons, callButtons, buildCount, linksReady) {
       const allGiven = Promise.all(connectorButtons);
       if (!this.params || !this.params.behindCardButton) {
         allGiven.then(() => this.showCallButtons(callButtons, buildCount));
@@ -224,12 +251,15 @@ export default {
           }
         }));
       });
-      Promise.race([allGiven, othersLate]).then(() => {
+      Promise.all([linksReady, Promise.race([allGiven, othersLate])]).then(() => {
         const shown = callButtons.length;
         this.showCallButtons(callButtons, buildCount);
         // the button of a connector answering after that is added once the control is left alone
         allGiven.then(() => callButtons.length > shown
           && this.whenLeftAlone(() => this.showCallButtons(callButtons, buildCount)));
+      }).catch(error => {
+        this.log.warn('No call button on the user card', error);
+        this.fireFirstCreated();
       });
     },
     // Replacing the control under the pointer or the focus would lose a click or a key press
