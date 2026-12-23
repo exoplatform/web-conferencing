@@ -57,26 +57,30 @@ export function isWindowBlocked(error) {
 }
 
 /**
- * Starts a call from a click or a key press. The call window is opened at once, while the browser still allows it, and
- * gets its address once the call buttons of the connectors are loaded. A window showing the page of the call, loading or
+ * Starts a call from a click or a key press. The call window is opened at once, while the browser still allows it, says
+ * that the call is being prepared, and gets its address once the call buttons of the connectors are loaded. A window showing the page of the call, loading or
  * in the call, is only focused; any other window is blanked, then the call is started in it. This includes the page of an
  * ended call, or of one which failed to start and hid its loader.
  *
  * @param {Object} options the call to start
  * @param {String} options.windowName name of the call window
  * @param {String} options.callId id of the call
+ * @param {Object} options.preparing what the window says until then: its message, and personName, a function returning a
+ *          promise of the name of the person called
  * @param {Function} options.loadCallButtons returns a promise of the call buttons, the one to start first; it is given a
  *          promise resolved when the time to start the call is nearly over
  * @param {Function} options.onFailure called when the call is known not to start
  * @returns {Promise} resolved once the call is requested or given up
  */
-export function launchCall({windowName, callId, loadCallButtons, onFailure}) {
+export function launchCall({windowName, callId, preparing, loadCallButtons, onFailure}) {
   const callWindow = window.open('', windowName);
   if (!callWindow) {
     onFailure(new Error(BLOCKED_MESSAGE));
     return Promise.resolve();
   }
-  if (!isBlankWindow(callWindow)) {
+  if (isBlankWindow(callWindow)) {
+    showPreparing(callWindow, preparing);
+  } else {
     callWindow.focus();
     if (showsOngoingCall(callWindow, callId)) {
       return Promise.resolve();
@@ -85,13 +89,43 @@ export function launchCall({windowName, callId, loadCallButtons, onFailure}) {
   const nearlyOver = new Promise(resolve => window.setTimeout(resolve, CALL_TIMEOUT_MS - NEARLY_OVER_MS));
   return withTimeout(loadCallButtons(nearlyOver), CALL_TIMEOUT_MS)
     .then(callButtons => !callWindow.closed
-      && blankWindow(callWindow).then(() => !callWindow.closed && startIn(callWindow, callButtons)))
+      && blankWindow(callWindow).then(() => {
+        if (callWindow.closed) {
+          return null;
+        }
+        // a connector gives the window its address only after its own requests
+        showPreparing(callWindow, preparing);
+        return startIn(callWindow, callButtons);
+      }))
     .catch(error => {
       if (!callWindow.closed && isBlankWindow(callWindow)) {
         callWindow.close();
       }
       onFailure(error);
     });
+}
+
+// Writes into the blank call window that the call is being prepared, and for whom once the name is known. The elements
+// are built here and get text only: nothing is requested, and no value is read as markup
+function showPreparing(callWindow, {message, personName}) {
+  const page = callWindow.document;
+  page.title = message;
+  page.documentElement.lang = document.documentElement.lang;
+  page.documentElement.dir = document.documentElement.dir;
+  // the browser's own colours, light or dark as the system is set
+  page.documentElement.style.colorScheme = 'light dark';
+  page.body.style.cssText = 'font-family: Helvetica, Arial, sans-serif; font-size: 20px; text-align: center; margin-top: 35vh';
+  const status = page.createElement('div');
+  status.setAttribute('role', 'status');
+  const text = page.createElement('p');
+  text.textContent = message;
+  const name = page.createElement('p');
+  status.appendChild(text);
+  status.appendChild(name);
+  page.body.textContent = '';
+  page.body.appendChild(status);
+  // the call starts without the name when it cannot be read
+  personName().then(value => name.textContent = value || '', () => null);
 }
 
 function startIn(callWindow, callButtons) {

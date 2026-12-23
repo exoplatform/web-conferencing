@@ -199,7 +199,14 @@ function mountCardButton({context, target, typeClass, params, i18n, callId, wind
     i18n,
     vuetify,
     render: h => h(CardCallButton, {
-      props: {windowName, callId, loadRealButton, showRealButton},
+      props: {
+        windowName,
+        callId,
+        // the answer about the person, which the call needs anyway
+        personName: () => Promise.resolve(context.details()).then(person => person.title),
+        loadRealButton,
+        showRealButton,
+      },
     }),
   });
 }
