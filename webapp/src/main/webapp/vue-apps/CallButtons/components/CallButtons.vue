@@ -31,6 +31,11 @@ import Dropdown from './Dropdown.vue';
 import menuItems from './MenuItems.vue';
 import singlebtn from './SingleButton.vue';
 
+// Behind the plain button of a user card, how long the other connectors are waited for once one gave its button
+const LATE_CONNECTOR_WAIT_MS = 4000;
+// How long the plain button of a user card waits for each connector to load
+const CARD_PROVIDER_WAIT_MS = 7000;
+
 export default {
   name: 'CallButtons',
   components: {
@@ -156,6 +161,7 @@ export default {
   },
   created() {
     this.log = webConferencing.getLog('webconferencing');
+    this.buildCount = 0;
   },
   // mounted() {
   //   this.$nextTick(() => {
@@ -170,35 +176,24 @@ export default {
       this.providersButton.splice(0);
       this.$refs.callbutton.classList.remove('single');
       this.hideDropdown();
-      const thevue = this;
       try {
         if (context && context.details && this.providersButton.length === 0) {
           const callButtons = [];
           context.parentClasses = this.parentClass;
           const id = context.isSpace ? context.spaceId : context.isUser ? context.userId : context.roomId;
-          webConferencing.getAllProviders(id).then(providers => {
-            Promise.all(providers.map(provider => {
-              if (provider.isInitialized && provider.configured) {
-                return provider.callButton(context).then(components => {
+          const buildCount = ++this.buildCount;
+          const providerWait = this.params && this.params.behindCardButton && CARD_PROVIDER_WAIT_MS;
+          webConferencing.getAllProviders(id, null, providerWait).then(providers => {
+            const connectorButtons = providers.filter(provider => provider.isInitialized && provider.configured)
+              .map(provider => new Promise(resolve => resolve(provider.callButton(context)))
+                .then(components => {
                   callButtons.push(...components);
-                });
-              }
-            })).then(() => {
-              // Tri en fonction de la valeur de l'attribut "urlConnector"
-              callButtons.sort((a, b) => (b.callSettings.urlConnector ? 1 : -1) - (a.callSettings.urlConnector ? 1 : -1));
-              Promise.allSettled(callButtons).then(resCallButtons => {
-                resCallButtons.forEach(button => {
-                  if (button.status === 'fulfilled') {
-                    this.providersButton.push(button.value);
-                    if (button.value.$data) {
-                      button.value.$data.header = 'CALL';
-                    }
-                  }
-                });
-                thevue.createButtons();
-              });
-            });
-            
+                })
+                .catch(error => this.log.warn(`Error building the call button of ${provider.getType()}`, error)));
+            this.showWhenReady(connectorButtons, callButtons, buildCount);
+          }).catch(error => {
+            this.log.error('Error reading the call providers', error);
+            this.fireFirstCreated();
           });
         } else if (context && !context.details) {
           // mini chat - TODO whata a logic for mini chat with context w/o details??
@@ -213,6 +208,66 @@ export default {
       } catch (err) {
         this.log.error('Error building call buttons', err);
       }
+    },
+    showWhenReady(connectorButtons, callButtons, buildCount) {
+      const allGiven = Promise.all(connectorButtons);
+      if (!this.params || !this.params.behindCardButton) {
+        allGiven.then(() => this.showCallButtons(callButtons, buildCount));
+        return;
+      }
+      const othersLate = new Promise(resolve => {
+        // a tap about to give up starts with the buttons already there
+        this.params.behindCardButton(() => callButtons.length && resolve());
+        connectorButtons.forEach(connector => connector.then(() => {
+          if (callButtons.length) {
+            window.setTimeout(resolve, LATE_CONNECTOR_WAIT_MS);
+          }
+        }));
+      });
+      Promise.race([allGiven, othersLate]).then(() => {
+        const shown = callButtons.length;
+        this.showCallButtons(callButtons, buildCount);
+        // the button of a connector answering after that is added once the control is left alone
+        allGiven.then(() => callButtons.length > shown
+          && this.whenLeftAlone(() => this.showCallButtons(callButtons, buildCount)));
+      });
+    },
+    // Replacing the control under the pointer or the focus would lose a click or a key press
+    whenLeftAlone(replace) {
+      if (this._isDestroyed) {
+        return;
+      }
+      const control = this.$refs.callbutton;
+      const events = ['mouseleave', 'focusout'];
+      const tryReplace = () => {
+        if (!control.matches(':hover, :active') && !control.contains(document.activeElement)) {
+          events.forEach(event => control.removeEventListener(event, retry));
+          replace();
+        }
+      };
+      // in a next task: the focus has then moved
+      const retry = () => window.setTimeout(tryReplace, 0);
+      events.forEach(event => control.addEventListener(event, retry));
+      tryReplace();
+    },
+    showCallButtons(callButtons, buildCount) {
+      // Tri en fonction de la valeur de l'attribut "urlConnector"
+      const sortedButtons = [...callButtons]
+        .sort((a, b) => (b.callSettings.urlConnector ? 1 : -1) - (a.callSettings.urlConnector ? 1 : -1));
+      Promise.allSettled(sortedButtons).then(resCallButtons => {
+        if (buildCount !== this.buildCount || this._isDestroyed) {
+          return;
+        }
+        const buttons = resCallButtons.filter(button => button.status === 'fulfilled').map(button => button.value);
+        buttons.forEach(button => {
+          if (button.$data) {
+            button.$data.header = 'CALL';
+          }
+        });
+        this.$refs.callbutton.classList.remove('single');
+        this.providersButton.splice(0, this.providersButton.length, ...buttons);
+        this.createButtons();
+      });
     },
     createButtons() {
       this.log.trace('>> createButtons()');
@@ -261,9 +316,12 @@ export default {
         callButton.innerHTML = '';
       }
 
+      this.fireFirstCreated();
+    },
+    fireFirstCreated() {
       if (this.isFirstInitialization) {
         this.isFirstInitialization = false;
-        this.log.trace('<< createButtons() << Call buttons are initialized first time');
+        this.log.trace('<< fireFirstCreated() << Call buttons are initialized first time');
         this.fireCreated();
       }
     },
@@ -281,7 +339,7 @@ export default {
       this.childRef = ref;
     },
     fireCreated() {
-      this.$emit('created');
+      this.$emit('created', this.providersButton);
     },
     fireDropdownIsVisualized() {
       this.isDropdownVisualized = true;
@@ -293,6 +351,10 @@ export default {
 <style lang="less">
 @import "../../../skin/less/variables.less";
 @import "../../../skin/less/mixins.less";
+/* the call buttons of a user card are built out of sight, then take the place of its plain button */
+.call-button-card--pending > .VuetifyApp {
+  display: none !important;
+}
 .VuetifyApp {
   .v-list-item.call-button:hover{
     background-color: var(--allPagesPrimaryBackground, #f0f0f0) !important;
