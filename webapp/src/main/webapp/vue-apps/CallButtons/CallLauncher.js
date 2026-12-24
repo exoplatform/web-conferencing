@@ -61,10 +61,11 @@ export function isWindowBlocked(error) {
 /**
  * Starts a call from a click or a key press. The call window is opened at once, while the browser still allows it, says
  * that the call is being prepared, and gets its address once the call buttons of the connectors are loaded. A window
- * showing the page of the call, loading or in the call, is only focused; any other window is blanked, then the call is
- * started in it. This includes the page of an ended call, or of one which failed to start and hid its loader. While a
- * call is being prepared in a window left open, and until its page shows once the connector has started it, that window
- * is only focused; once it is closed, the call is prepared again and the latest attempt alone reports its failure.
+ * showing the page of the call, loading or in the call, or a page of another site, is only focused; any other window is
+ * blanked, then the call is started in it. This includes the page of an ended call, or of one which failed to start and
+ * hid its loader. While a call is being prepared in a window left open, and until its page shows once the connector has
+ * started it, that window is only focused; once it is closed, the call is prepared again and the latest attempt alone
+ * reports its failure.
  *
  * @param {Object} options the call to start
  * @param {String} options.windowName name of the call window
@@ -93,7 +94,7 @@ export function launchCall({windowName, callId, preparing, loadCallButtons, onFa
     showPreparing(callWindow, preparing);
   } else {
     callWindow.focus();
-    if (showsOngoingCall(callWindow, callId)) {
+    if (showsAnotherSite(callWindow) || showsOngoingCall(callWindow, callId)) {
       return Promise.resolve();
     }
   }
@@ -102,6 +103,8 @@ export function launchCall({windowName, callId, preparing, loadCallButtons, onFa
   preparedCalls.set(windowName, call);
   call.launch = withTimeout(loadCallButtons(nearlyOver), CALL_TIMEOUT_MS)
     .then(callButtons => !callWindow.closed
+      // the window may have reached another site meanwhile
+      && !showsAnotherSite(callWindow)
       && blankWindow(callWindow).then(() => {
         if (callWindow.closed) {
           return null;
@@ -184,6 +187,16 @@ function startIn(callWindow, callButtons) {
   return callSettings.provider.startCall(callSettings.context);
 }
 
+// Whether the window shows a page of another site, which cannot be read: a connector may hold its calls there, so one may
+// be running in it. The browser's own error page cannot be read either, and is not told apart
+function showsAnotherSite(callWindow) {
+  try {
+    return !callWindow.location.href;
+  } catch (e) {
+    return true;
+  }
+}
+
 // Whether the window shows the page of the call, loading or running: the address ends with the call id, and the page of
 // jitsi-call (templates/call.html) is neither over nor failed. call.js (initExitScreen) fills the empty #exit-screen
 // when the call has ended and the window could not close itself. It hides #loader once the frame of Jitsi, added as
@@ -206,7 +219,7 @@ function showsOngoingCall(callWindow, callId) {
       && !(signIn && signIn.children.length);
     return !!exitScreen && !exitScreen.children.length && !failed;
   } catch (e) {
-    // A window on another origin cannot be read
+    // An address which cannot be decoded is not the one of a call
     return false;
   }
 }
