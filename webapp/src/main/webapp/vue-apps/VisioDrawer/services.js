@@ -322,8 +322,11 @@ export function refreshInstantRooms(core, now) {
       // it was rather than forgotten on a slow connection.
       return room;
     }
-    const shareUrl = call.inviteId && appendInvite(room.url, call.inviteId) || room.shareUrl;
-    const patch = {title: call.title || room.title, shareUrl: shareUrl};
+    const invites = roomInvites(core, room);
+    const patch = {title: call.title || room.title, shareUrl: refreshedShareUrl(room, call, invites)};
+    if (typeof invites === 'boolean') {
+      patch.invites = invites;
+    }
     patchRoom(userName, room.callId, patch, now);
     // A room is created in the started state — the platform has no way to
     // register one that is merely open — so "started" would call every fresh
@@ -583,7 +586,8 @@ function openRoomWith(core, provider, title, now) {
             title: call.title || title,
             providerType: providerType,
             url: url,
-            shareUrl: appendInvite(url, call.inviteId),
+            shareUrl: supportsInvites(provider) && appendInvite(url, call.inviteId) || url,
+            invites: supportsInvites(provider),
             createdAt: now.getTime(),
           };
           addRoom(currentUserName(), room, now);
@@ -660,6 +664,58 @@ export function deleteInstantVisio(callId, providerType) {
   });
 }
 
+
+/**
+ * Whether a room's provider admits invited users, or null when unknown.
+ * <p>
+ * Recorded on the room when it is opened, the one moment its provider is in
+ * hand: on refresh it may not be registered on the page, and the core's
+ * getProvider never settles for such a provider. A room remembered before the
+ * flag existed asks its provider only if it is already registered, which needs
+ * no wait; the answer is then recorded too.
+ *
+ * @param {object} core - the web conferencing module
+ * @param {object} room - the remembered room
+ * @returns {boolean|null} the provider's answer, null when unknown
+ */
+function roomInvites(core, room) {
+  if (typeof room.invites === 'boolean') {
+    return room.invites;
+  }
+  const registered = core.findProvider && core.findProvider(room.providerType);
+  return registered ? supportsInvites(registered) : null;
+}
+
+/**
+ * The share link of a room, given the call just read: its bare address when its
+ * provider admits no invited users, else with the call's current invitation, a
+ * room whose provider is unknown included.
+ *
+ * @param {object} room - the remembered room
+ * @param {object} call - the call as the server describes it
+ * @param {boolean|null} invites - whether the room's provider admits invited users
+ * @returns {string} the link to offer for copy
+ */
+function refreshedShareUrl(room, call, invites) {
+  if (invites === false) {
+    return room.url || room.shareUrl;
+  }
+  return call.inviteId && appendInvite(room.url, call.inviteId) || room.shareUrl;
+}
+
+/**
+ * Whether a provider admits guests through the call's invitation, the rule the
+ * core's addCall applies when it drops the inviteId. Reading a call gives it an
+ * invitation whatever its provider, so a provider that admits nobody through it
+ * (Visio, whose room address is its own share link) would otherwise get the
+ * platform's invitation id appended to a third party's address.
+ *
+ * @param {object} provider - the room's provider, may be null when not loaded
+ * @returns {boolean} true when the provider says it supports invited users
+ */
+function supportsInvites(provider) {
+  return !!(provider && provider.supportInvitedUsers && provider.supportInvitedUsers());
+}
 
 /**
  * The link that lets anyone in, account or not.
