@@ -95,6 +95,7 @@ class WebConferencingServiceCallRightsTest {
     ReflectionTestUtils.setField(webConferencing, "originsStorage", originsStorage);
     ReflectionTestUtils.setField(webConferencing, "providers", new ConcurrentHashMap<String, CallProvider>());
     doReturn(eventCalendarRights).when(webConferencing).eventCalendarRights();
+    doReturn(mock(CallProvider.class)).when(webConferencing).getProvider(anyString());
     participantsStorage = mock(ParticipantDAO.class);
     ReflectionTestUtils.setField(webConferencing, "participantsStorage", participantsStorage);
   }

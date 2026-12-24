@@ -83,6 +83,7 @@ class WebConferencingServiceLeaveGraceTest {
                                       null,
                                       initParams,
                                       null,
-                                      mock(CodecInitializer.class));
+                                      mock(CodecInitializer.class),
+                                      mock(InstallationSecretService.class));
   }
 }

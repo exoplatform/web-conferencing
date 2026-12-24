@@ -853,7 +853,8 @@ class WebConferencingServiceRecordingsTest {
                                                                         mock(ShareDocumentService.class),
                                                                         params,
                                                                         mock(LinkManager.class),
-                                                                        mock(CodecInitializer.class));
+                                                                        mock(CodecInitializer.class),
+                                                                        mock(InstallationSecretService.class));
     ReflectionTestUtils.setField(webConferencing, "recordingStorage", recordingStorage);
     ReflectionTestUtils.setField(webConferencing, "spaceService", spaceService);
     return webConferencing;
