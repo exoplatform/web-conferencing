@@ -51,6 +51,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -560,8 +561,29 @@ public class WebConferencingService implements Startable {
   /** The Constant LOG. */
   protected static final Log                         LOG                    = ExoLogger.getLogger(WebConferencingService.class);
 
-  /** The secret key. */
-  protected final String                             secretKey;
+  /** The name under which the secret of the call session tokens is resolved. */
+  static final String                                SECRET_KEY_NAME        = "webconferencing.jwt.secret";
+
+  /** SHA-256 of the values that do not count as the installation's own. */
+  static final String[]                              SECRET_KEY_REFUSED_SHA256 = {
+      "059ad5e40ec22575e696893fdbaca768594b74f66e58337f0b3ea103f34a6208",
+      "80f58b2beb96cebaeee61b9c9af5746457494034703a3cf356b28e60e1e07dfc",
+      "fbec54cbe3e2fd8d4893b3e681e50d10be9bacf9798c810b5ec0fd960542446c" };
+
+  /** How long, in seconds, a caller waits for the secret key to be resolved. */
+  private static final long                          SECRET_KEY_WAIT_SECONDS = 2;
+
+  /** The configured secret key. */
+  private final String                               configuredSecretKey;
+
+  /** The secret key, <code>null</code> until it is prepared. */
+  private volatile InstallationSecret                secretKey;
+
+  /** Whether the missing secret key was logged. */
+  private final AtomicBoolean                        secretKeyMissingLogged = new AtomicBoolean();
+
+  /** Resolves the secret key. */
+  private final InstallationSecretService            installationSecretService;
 
   /** How long, in seconds, a started call alerts its participants before they missed it. */
   protected final long                               incomingCallTimeout;
@@ -714,6 +736,8 @@ public class WebConferencingService implements Startable {
    *          settings (upload limit, grace after a range's end)
    * @param linkManager the link manager
    * @param codecInitializer the codec initializer
+   * @param installationSecretService resolves the secret of the call session
+   *          tokens
    */
   public WebConferencingService(OrganizationService organization,
                                 IdentityManager socialIdentityManager,
@@ -732,7 +756,8 @@ public class WebConferencingService implements Startable {
                                 ShareDocumentService shareService,
                                 InitParams initParams,
                                 LinkManager linkManager,
-                                CodecInitializer codecInitializer) {
+                                CodecInitializer codecInitializer,
+                                InstallationSecretService installationSecretService) {
     this.organization = organization;
     this.socialIdentityManager = socialIdentityManager;
     this.listenerService = listenerService;
@@ -748,7 +773,12 @@ public class WebConferencingService implements Startable {
     this.identityRegistry = identityRegistry;
     this.authenticator = authenticator;
     PropertiesParam jwtSecretParam = initParams.getPropertiesParam(JWT_CONFIGURATION_PROPERTIES);
-    this.secretKey = jwtSecretParam.getProperty(SECRET_KEY);
+    this.configuredSecretKey = jwtSecretParam.getProperty(SECRET_KEY);
+    this.installationSecretService = installationSecretService;
+    // A usable configured key is available at once; a generated one is prepared by start()
+    if (InstallationSecretService.isOwnSecret(configuredSecretKey, SECRET_KEY_REFUSED_SHA256)) {
+      prepareSecretKey();
+    }
     this.incomingCallTimeout = readIncomingCallTimeout(initParams);
     this.leaveGraceTime = readLeaveGraceTime(initParams);
     AtomicInteger missedCallThreads = new AtomicInteger();
@@ -1139,12 +1169,33 @@ public class WebConferencingService implements Startable {
   }
 
   /**
-   * Gets the JWT secret key.
+   * Gets the JWT secret key: the configured one when it is usable, otherwise the
+   * one generated and stored for this installation, which is prepared once the
+   * service is started. Waits 2 seconds at most.
    *
-   * @return the secret key
+   * @return the secret key, or <code>null</code> when it is not available:
+   *         nothing is to be signed or verified then
    */
   public String getSecretKey() {
-    return this.secretKey;
+    InstallationSecret secret = this.secretKey;
+    String key = secret == null ? null : secret.get(SECRET_KEY_WAIT_SECONDS, TimeUnit.SECONDS);
+    if (key == null && secretKeyMissingLogged.compareAndSet(false, true)) {
+      LOG.warn("The secret key of the call sessions is not available yet");
+    }
+    return key;
+  }
+
+  /**
+   * @return the secret key of {@link #getSecretKey()} when it is available,
+   *         <code>null</code> otherwise: never waits
+   */
+  public String getSecretKeyIfReady() {
+    InstallationSecret secret = this.secretKey;
+    return secret == null ? null : secret.get();
+  }
+
+  private void prepareSecretKey() {
+    this.secretKey = installationSecretService.prepare(SECRET_KEY_NAME, configuredSecretKey, SECRET_KEY_REFUSED_SHA256);
   }
 
   /**
@@ -1414,6 +1465,11 @@ public class WebConferencingService implements Startable {
               // An event's call is created only by whoever may change the event's web conference
               if (isSpaceEvent && !canHostEventCall(ownerId, currentUserId, eventId)) {
                 throw new CallArgumentException("Not allowed to create a call for this event");
+              }
+
+              // A call started now needs its provider: refused before anything is stored or announced
+              if (start && getProvider(providerType) == null) {
+                throw new CallArgumentException("The provider of this call is not available");
               }
 
               // TODO find a way to create a call in a single transaction (everything including
@@ -2083,7 +2139,8 @@ public class WebConferencingService implements Startable {
    * @param clientId the client id
    * @param notifyStarted if <code>true</code> then all participants will be notified about the started call
    * @throws ParticipantNotFoundException if call or its participants not found in storage
-   * @throws CallSettingsException if call entry has wrong settings (room title, owner type etc)
+   * @throws CallSettingsException if call entry has wrong settings (room title, owner type etc), or if the
+   *           call's provider is not registered
    * @throws StorageException if storage exception happen
    * @throws CallNotFoundException if call not found in storage
    */
@@ -2091,6 +2148,9 @@ public class WebConferencingService implements Startable {
                                                                           CallSettingsException,
                                                                           StorageException,
                                                                           CallNotFoundException {
+    if (getProvider(call.getProviderType()) == null) {
+      throw new CallSettingsException("The provider of this call is not available");
+    }
     // TODO exception if user not a participant?
     String callId = call.getId();
 
@@ -3309,7 +3369,10 @@ public class WebConferencingService implements Startable {
    * @throws UnsupportedEncodingException if UTF8 not supported
    * @throws JSONException if cannot serialize to JSON
    */
-  public void saveProviderConfiguration(CallProviderConfiguration conf, String spaceId) throws UnsupportedEncodingException, JSONException {
+  public void saveProviderConfiguration(CallProviderConfiguration conf,
+                                        String spaceId) throws UnsupportedEncodingException,
+                                                        JSONException,
+                                                        ObjectNotFoundException {
     if (spaceId == null) {
       final String initialGlobalId = Scope.GLOBAL.getId();
       try {
@@ -3320,7 +3383,7 @@ public class WebConferencingService implements Startable {
         Scope.GLOBAL.id(initialGlobalId);
       }
     } else {
-      getProvider(conf.getType()).setConfiguredForIdentity(spaceId, conf.active);
+      requireProvider(conf.getType()).setConfiguredForIdentity(spaceId, conf.active);
     }
   }
 
@@ -3883,6 +3946,10 @@ public class WebConferencingService implements Startable {
    */
   @Override
   public void start() {
+    if (secretKey == null) {
+      prepareSecretKey();
+    }
+
     // XXX we need reference SpaceService after the container start only, otherwise the servr startup fails
     this.spaceService = ExoContainerContext.getCurrentContainer().getComponentInstanceOfType(SpaceService.class);
 
@@ -4432,7 +4499,8 @@ public class WebConferencingService implements Startable {
     for (OriginInfo o : call.getOrigins()) {
       originsStorage.create(createOriginEntity(callId, o));
     }
-    if (getProvider(call.providerType).canInvite()) {
+    CallProvider provider = getProvider(call.providerType);
+    if (provider != null && provider.canInvite()) {
       // Check if invitation for this call exist
       List<InviteEntity> invites = inviteStorage.findCallInvites(callId);
       if (invites.isEmpty()) {
@@ -6047,18 +6115,28 @@ public class WebConferencingService implements Startable {
     return activeCallProvider;
   }
 
-  public void updateVideoConferenceEnabled(String spaceId, boolean enabled, String provider) {
+  public void updateVideoConferenceEnabled(String spaceId,
+                                           boolean enabled,
+                                           String provider) throws ObjectNotFoundException {
     if (provider == null) {
       settingService.remove(Context.GLOBAL, Scope.SPACE.id(spaceId), VIDEO_CONFERENCE_IS_ENABLED);
       settingService.set(Context.GLOBAL, Scope.SPACE.id(spaceId), VIDEO_CONFERENCE_IS_ENABLED, SettingValue.create(enabled));
     } else {
-      getProvider(provider).setConfiguredForIdentity(spaceId,enabled);
+      requireProvider(provider).setConfiguredForIdentity(spaceId, enabled);
     }
   }
 
   public boolean isVideoConferenceEnabled(String spaceId) {
     SettingValue<?> settingValue = settingService.get(Context.GLOBAL, Scope.SPACE.id(spaceId), VIDEO_CONFERENCE_IS_ENABLED);
     return settingValue == null || Boolean.parseBoolean(settingValue.getValue().toString());
+  }
+
+  private CallProvider requireProvider(String type) throws ObjectNotFoundException {
+    CallProvider provider = getProvider(type);
+    if (provider == null) {
+      throw new ObjectNotFoundException("Call provider is not available");
+    }
+    return provider;
   }
 
   private static String encodePathSegment(String segment) {
