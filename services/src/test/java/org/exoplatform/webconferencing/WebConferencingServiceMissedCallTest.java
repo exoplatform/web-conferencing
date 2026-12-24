@@ -104,6 +104,7 @@ class WebConferencingServiceMissedCallTest {
   @BeforeEach
   void setUp() {
     service = newService(null);
+    doReturn(mock(CallProvider.class)).when(service).getProvider("pexip");
   }
 
   @AfterEach
@@ -999,7 +1000,8 @@ class WebConferencingServiceMissedCallTest {
                                           null,
                                           initParams,
                                           null,
-                                          mock(CodecInitializer.class)));
+                                          mock(CodecInitializer.class),
+                                          mock(InstallationSecretService.class)));
   }
 
   private void stubCallCreation() throws Exception {

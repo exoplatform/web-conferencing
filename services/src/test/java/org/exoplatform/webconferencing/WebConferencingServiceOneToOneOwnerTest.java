@@ -70,6 +70,7 @@ class WebConferencingServiceOneToOneOwnerTest {
     webConferencing = mock(WebConferencingService.class, CALLS_REAL_METHODS);
     spaceService = mock(SpaceService.class);
     ReflectionTestUtils.setField(webConferencing, "spaceService", spaceService);
+    doReturn(mock(CallProvider.class)).when(webConferencing).getProvider(anyString());
   }
 
   @AfterEach

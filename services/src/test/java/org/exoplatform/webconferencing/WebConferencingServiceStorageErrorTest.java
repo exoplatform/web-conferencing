@@ -20,6 +20,7 @@ package org.exoplatform.webconferencing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -30,8 +31,10 @@ import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -162,7 +165,8 @@ class WebConferencingServiceStorageErrorTest {
                                              mock(ShareDocumentService.class),
                                              initParams,
                                              mock(LinkManager.class),
-                                             mock(CodecInitializer.class)));
+                                             mock(CodecInitializer.class),
+                                             mock(InstallationSecretService.class)));
   }
 
   @AfterEach
@@ -233,6 +237,29 @@ class WebConferencingServiceStorageErrorTest {
     InvalidCallException error = assertThrows(InvalidCallException.class, () -> service.startCall(CALL_ID, "client"));
     assertInstanceOf(StorageException.class, error.getCause());
     assertSame(failure, error.getCause().getCause());
+  }
+
+  @Test
+  void startCallRefusesACallOfAnAbsentProvider() throws Exception {
+    storedStoppedCallOfAnAbsentProvider();
+
+    InvalidCallException error = assertThrows(InvalidCallException.class, () -> service.startCall("g_absent", "client"));
+
+    assertInstanceOf(CallSettingsException.class, error.getCause());
+    verify(entityManager, never()).persist(any());
+    verify(entityManager, never()).merge(any());
+  }
+
+  @Test
+  void joinCallRefusesToStartACallOfAnAbsentProvider() throws Exception {
+    storedStoppedCallOfAnAbsentProvider();
+
+    InvalidCallException error = assertThrows(InvalidCallException.class,
+                                              () -> service.joinCall("g_absent", JOHN.getId(), "client"));
+
+    assertInstanceOf(CallSettingsException.class, error.getCause());
+    verify(entityManager, never()).persist(any());
+    verify(entityManager, never()).merge(any());
   }
 
   @Test
@@ -349,6 +376,53 @@ class WebConferencingServiceStorageErrorTest {
   }
 
   /**
+   * A call whose provider is not registered is stored, without an invitation.
+   */
+  @Test
+  void createCallStoresACallOfAnAbsentProvider() throws Exception {
+    doReturn(JOHN.getId()).when(service).currentUserId();
+    doReturn(JOHN).when(service).userInfo(JOHN.getId());
+    doReturn(MARY).when(service).userInfo(MARY.getId());
+
+    CallInfo call = service.createCall(CALL_ID,
+                                       JOHN.getId(),
+                                       WebConferencingService.OWNER_TYPE_USER,
+                                       "John and Mary",
+                                       "absent",
+                                       List.of(JOHN.getId(), MARY.getId()),
+                                       null,
+                                       false,
+                                       null,
+                                       null);
+
+    assertNull(call.getInviteId());
+    verify(entityManager).persist(any(CallEntity.class));
+  }
+
+  /**
+   * A call started at once needs its provider: it is refused and nothing is
+   * stored.
+   */
+  @Test
+  void createCallRefusesToStartACallOfAnAbsentProvider() throws Exception {
+    doReturn(JOHN.getId()).when(service).currentUserId();
+
+    assertThrows(CallArgumentException.class,
+                 () -> service.createCall(CALL_ID,
+                                          JOHN.getId(),
+                                          WebConferencingService.OWNER_TYPE_USER,
+                                          "John and Mary",
+                                          "absent",
+                                          List.of(JOHN.getId(), MARY.getId()),
+                                          null,
+                                          true,
+                                          null,
+                                          null));
+
+    verifyNoInteractions(entityManager);
+  }
+
+  /**
    * Creating a call checks that no call already has its id, a read of a call
    * the request has not loaded: a failure there is logged, and the call is
    * created.
@@ -394,6 +468,34 @@ class WebConferencingServiceStorageErrorTest {
     call.addParticipant(new UserInfo(JOHN.getId(), JOHN.getFirstName(), JOHN.getLastName()));
     call.addParticipant(new UserInfo(MARY.getId(), MARY.getFirstName(), MARY.getLastName()));
     return call;
+  }
+
+  private void storedStoppedCallOfAnAbsentProvider() throws Exception {
+    CallEntity savedCall = new CallEntity();
+    savedCall.setId("g_absent");
+    savedCall.setTitle("Weekly sync");
+    savedCall.setProviderType("absent");
+    savedCall.setOwnerId("weekly");
+    savedCall.setOwnerType(WebConferencingService.OWNER_TYPE_SPACE);
+    savedCall.setIsGroup(true);
+    savedCall.setState(CallState.STOPPED);
+    when(entityManager.find(eq(CallEntity.class), eq("g_absent"))).thenReturn(savedCall);
+    ParticipantEntity participant = new ParticipantEntity();
+    participant.setId(JOHN.getId());
+    participant.setCallId("g_absent");
+    participant.setType(UserInfo.TYPE_NAME);
+    participant.setState(UserState.LEAVED);
+    returnOnQuery("WebConfCall.findCallParts", ParticipantEntity.class, List.of(participant), "g_absent");
+    returnOnQuery("WebConfInvite.findCallInvites",
+                  InviteEntity.class,
+                  List.of(new InviteEntity("g_absent", JOHN.getId(), UserInfo.TYPE_NAME, "invitation")),
+                  "g_absent");
+    doReturn(new UserInfo(JOHN.getId(), JOHN.getFirstName(), JOHN.getLastName())).when(service).userInfo(JOHN.getId());
+    Space socialSpace = new Space();
+    socialSpace.setPrettyName("weekly");
+    socialSpace.setDisplayName("Weekly");
+    doReturn(service.new SpaceInfo(socialSpace)).when(service).spaceInfo("weekly", "g_absent");
+    doReturn(JOHN.getId()).when(service).currentUserId();
   }
 
   private <T> PersistenceException failOnFind(Class<T> entityType) {
