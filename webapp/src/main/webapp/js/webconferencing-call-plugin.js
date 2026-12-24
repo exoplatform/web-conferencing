@@ -150,7 +150,12 @@
           "SHARED/webConferencingCallButton",
         ], function(webConferencing, callButtons) {
           webConferencing.createUserContext(userId).then((context) => {
-            callButtons.create(context, target, typeClass, params);
+            if (params?.isCard) {
+              callButtons.createForCard(context, target, typeClass, params)
+                .catch(() => callButtons.create(context, target, typeClass, params));
+            } else {
+              callButtons.create(context, target, typeClass, params);
+            }
           });
         });
       },
@@ -158,7 +163,8 @@
       // enabled just show that this extension is enabled, if enabled: false WebConferencingCallComponent will not appear on page
       enabled: function(element) {
         //return true only if the extension is used for a user card. We dont want it on a space card for the moment
-        return element?.username && element?.username !== eXo.env.portal.userName;
+        return element?.username && element?.username !== eXo.env.portal.userName
+          && element.enabled !== false && element.deleted !== true;
       }
     },
     {
