@@ -1693,6 +1693,14 @@
               if (callUrl && !result.url) {
                 result.url = callUrl;
               }
+              // The server gives a call it creates an invitation when the provider's
+              // canInvite() allows it, which is the default. A provider whose page
+              // says it supports no invited users never hands that invitation out:
+              // the same rule as for a call that already exists, below.
+              const provider = self.findProvider(callInfo.provider || result.providerType);
+              if (provider && typeof provider.supportInvitedUsers === "function" && !provider.supportInvitedUsers()) {
+                result.inviteId = null;
+              }
               process.resolve(result);
             } else {
               process.reject(result);

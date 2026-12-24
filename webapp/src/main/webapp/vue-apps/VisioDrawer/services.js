@@ -706,9 +706,9 @@ function refreshedShareUrl(room, call, invites) {
 /**
  * Whether a provider admits guests through the call's invitation, the rule the
  * core's addCall applies when it drops the inviteId. Reading a call gives it an
- * invitation whatever its provider, so a provider that admits nobody through it
- * (Visio, whose room address is its own share link) would otherwise get the
- * platform's invitation id appended to a third party's address.
+ * invitation whatever its provider, so a provider that admits nobody through it,
+ * its room address being its own share link, would otherwise get the platform's
+ * invitation id appended to a third party's address.
  *
  * @param {object} provider - the room's provider, may be null when not loaded
  * @returns {boolean} true when the provider says it supports invited users
