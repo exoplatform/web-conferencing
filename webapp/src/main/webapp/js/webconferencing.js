@@ -758,6 +758,15 @@
 	function WebConferencing() {
 
 		var self = this;
+
+		/**
+		 * Whether a provider admits guests through a call's invitation. A provider
+		 * that does not declare supportInvitedUsers() admits none: its calls never
+		 * hand out their invitation.
+		 */
+		var admitsInvitedUsers = function(provider) {
+			return !!(provider && typeof provider.supportInvitedUsers === "function" && provider.supportInvitedUsers());
+		};
 		
 		// ******** Context ********
 		var contextInitializer = $.Deferred();
@@ -1698,7 +1707,7 @@
               // says it supports no invited users never hands that invitation out:
               // the same rule as for a call that already exists, below.
               const provider = self.findProvider(callInfo.provider || result.providerType);
-              if (provider && typeof provider.supportInvitedUsers === "function" && !provider.supportInvitedUsers()) {
+              if (provider && !admitsInvitedUsers(provider)) {
                 result.inviteId = null;
               }
               process.resolve(result);
@@ -1736,7 +1745,7 @@
                   self.getCall(id).then(call => {
                     provider.getCallUrl(id).then((url) => {
                       call.url=url;
-                      if (!provider.supportInvitedUsers()) {
+                      if (!admitsInvitedUsers(provider)) {
                         call.inviteId=null;
                       }
                       process.resolve(call);

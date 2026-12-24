@@ -708,13 +708,14 @@ function refreshedShareUrl(room, call, invites) {
  * core's addCall applies when it drops the inviteId. Reading a call gives it an
  * invitation whatever its provider, so a provider that admits nobody through it,
  * its room address being its own share link, would otherwise get the platform's
- * invitation id appended to a third party's address.
+ * invitation id appended to a third party's address. Same default as the core's:
+ * a provider that does not declare supportInvitedUsers() admits no guests.
  *
  * @param {object} provider - the room's provider, may be null when not loaded
  * @returns {boolean} true when the provider says it supports invited users
  */
 function supportsInvites(provider) {
-  return !!(provider && provider.supportInvitedUsers && provider.supportInvitedUsers());
+  return !!(provider && typeof provider.supportInvitedUsers === 'function' && provider.supportInvitedUsers());
 }
 
 /**
