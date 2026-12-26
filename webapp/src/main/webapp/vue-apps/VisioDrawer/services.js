@@ -179,13 +179,11 @@ function initWebConferencing(core) {
   if (core.getUser && core.getUser()) {
     return Promise.resolve(core);
   }
-  return Promise.all([
-    core.loadUserInfo(eXo.env.portal.userName),
-    core.loadContext(eXo.env.portal.userName, eXo.env.portal.language),
-  ]).then(loaded => {
-    core.init(loaded[0], loaded[1]);
-    return core;
-  }).catch(() => null);
+  return core.loadUserAndContext(eXo.env.portal.userName, eXo.env.portal.language)
+    .then(([user, context]) => {
+      core.init(user, context);
+      return core;
+    }).catch(() => null);
 }
 
 /**

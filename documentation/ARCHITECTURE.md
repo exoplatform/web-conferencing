@@ -471,6 +471,9 @@ It is an example how a connector module code could look (simplified Template con
      *             For a space, details({members: false}) provides the space, which holds no member: ask
      *             for it when your connector does not read the members. A Web Conferencing which does not
      *             know this option ignores it and provides every member.
+     *             For a person, the details asked in the same moment, as the call buttons of a page do,
+     *             are read from the server in groups. When the request of a group fails, the promise of
+     *             every person of that group rejects, and no other one does.
      *             
      * This method returns a promise. When it resolved it should offer a DOM element of a button(s) container.
      * When rejected (failed), need return an error description text (it may be shown directly to an user), the connector

@@ -355,6 +355,8 @@ public class RESTWebConferencingService implements ResourceContainer {
       String currentUserName = convo.getIdentity().getUserId();
       if (StringUtils.isNotBlank(userName) && userName.equals(currentUserName)) {
         ContextInfo context = Utils.getCurrentContext(userName, spaceId, currentLocale);
+        // The page takes the current user from here instead of reading /user/{name} too
+        context.setUser(findUserInfo(userName, currentUserName));
         try {
           return Response.ok().cacheControl(cacheControl).entity(Utils.asJSON(context)).build();
         } catch (JsonException jsonException) {
@@ -757,4 +759,15 @@ public class RESTWebConferencingService implements ResourceContainer {
       return Response.serverError().entity(e.getMessage()).build();
     }
   }
+
+  /** The info of a user, {@code null} when there is none to answer or it cannot be read. */
+  private UserInfo findUserInfo(String userName, String currentUserName) {
+    try {
+      return webConferencing.getUserInfo(userName);
+    } catch (Exception e) {
+      LOG.warn("Error reading user info of '" + userName + "' by '" + currentUserName + "'", e);
+      return null;
+    }
+  }
+
 }

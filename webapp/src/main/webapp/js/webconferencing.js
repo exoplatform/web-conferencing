@@ -628,14 +628,134 @@
 		return process.promise(processTarget);
 	};
 	
-	var getUserInfoReq = function(userId) {
-		var request = $.ajax({
+	// The reads of the persons asked in the same moment are grouped: a short wait, then requests
+	// of 100 names at most, whose length stays within a request line
+	const PERSONS_GROUP_DELAY = 20;
+	const PERSONS_GROUP_MAX_NAMES = 100;
+	const PERSONS_GROUP_MAX_QUERY_LENGTH = 4000;
+
+	// Settles each asker apart: what the callbacks of one throw keeps no other one waiting
+	const settle = function(askers, answer) {
+		askers.forEach(asker => {
+			try {
+				answer(asker.process);
+			} catch (e) {
+				log.error("Error in a callback of a person's read", e);
+			}
+		});
+	};
+
+	// Settles the askers of a name with the answer of the request made for that name alone
+	const forwardAnswer = function(request, askers) {
+		askers.forEach(asker => asker.promise.request = request.request);
+		request.done((...values) => settle(askers, process => process.resolve(...values)))
+			.fail((...values) => settle(askers, process => process.reject(...values)));
+	};
+
+	/**
+	 * Returns the read of a person by name. A name asked while no other one is, is read by
+	 * askAlone(name). Several ones are read in groups by requests of groupUrl, from whose answer
+	 * answerFor(answer, name) takes what a name's own read answers, or undefined for that
+	 * name to be read alone.
+	 */
+	const personsGroup = function(askAlone, groupUrl, answerFor) {
+		let waiting = null; // the askers of the group being gathered, by name
+
+		const askGroup = function(names, params, reads) {
+			if (names.length === 1) {
+				forwardAnswer(askAlone(names[0]), reads.get(names[0]));
+				return;
+			}
+			const request = initRequest($.ajax({
+				async : true,
+				type : "GET",
+				url : prefixUrl + groupUrl + "?" + params.join("&")
+			}));
+			names.forEach(name => reads.get(name).forEach(asker => asker.promise.request = request.request));
+			request.done(function(answer, status, textStatus, jqXHR) {
+				names.forEach(name => {
+					let value;
+					try {
+						value = answerFor(answer, name);
+					} catch (e) {
+						log.error("Unexpected answer of a persons' read", e);
+					}
+					if (value === undefined) {
+						forwardAnswer(askAlone(name), reads.get(name));
+					} else {
+						settle(reads.get(name), process => process.resolve(value, status, textStatus, jqXHR));
+					}
+				});
+			}).fail(function(data, status, err, jqXHR) {
+				names.forEach(name => settle(reads.get(name), process => process.reject(data, status, err, jqXHR)));
+			});
+		};
+
+		const askWaiting = function() {
+			const reads = waiting;
+			waiting = null;
+			let names = [];
+			let params = [];
+			let length = 0;
+			reads.forEach((askers, name) => {
+				const param = "names=" + encodeURIComponent(name);
+				if (names.length === PERSONS_GROUP_MAX_NAMES
+						|| (names.length && length + param.length > PERSONS_GROUP_MAX_QUERY_LENGTH)) {
+					askGroup(names, params, reads);
+					names = [];
+					params = [];
+					length = 0;
+				}
+				names.push(name);
+				params.push(param);
+				length += param.length + 1;
+			});
+			askGroup(names, params, reads);
+		};
+
+		return function(name) {
+			if (!waiting) {
+				waiting = new Map();
+				setTimeout(askWaiting, PERSONS_GROUP_DELAY);
+			}
+			let askers = waiting.get(name);
+			if (!askers) {
+				askers = [];
+				waiting.set(name, askers);
+			}
+			const process = $.Deferred();
+			// As initRequest's, the promise gives access to the jqXHR, set once the request is sent
+			const promise = process.promise({ request: null });
+			askers.push({ process: process, promise: promise });
+			return promise;
+		};
+	};
+
+	const userInfoGroup = personsGroup(
+		name => initRequest($.ajax({
 			async : true,
 			type : "GET",
-			url : prefixUrl + "/portal/rest/webconferencing/user/" + userId
+			url : prefixUrl + "/portal/rest/webconferencing/user/" + name
+		})),
+		"/webconferencing/rest/users",
+		(users, name) => {
+			return Object.prototype.hasOwnProperty.call(users, name) ? users[name] : undefined;
 		});
-		return initRequest(request);
+
+	var getUserInfoReq = function(userId) {
+		return userInfoGroup(userId);
 	};
+
+	const userProvidersGroup = personsGroup(
+		name => getProvidersConfig(name),
+		"/webconferencing/rest/providers/configuration/users",
+		(answer, name) => {
+			if (Object.prototype.hasOwnProperty.call(answer.configured, name)) {
+				const types = answer.configured[name];
+				return answer.providers.map(conf => Object.assign({}, conf, { configured: types.indexOf(conf.type) >= 0 }));
+			}
+			return answer.withoutProvider.indexOf(name) >= 0 ? [] : undefined;
+		});
 
 	/**
 	 * Read a space. With options {members: false}, the answered space holds no
@@ -1409,7 +1529,9 @@
           } else {
             process.reject("Cannot find call ID for link: " + link + " and provider: " + providerName);
           }
-        }).catch(err => process.fail(err));
+        }).catch(err => {
+          process.reject(err);
+        });
       } else {
         self.getAllProviders().then(providers => {
           let callId = null;
@@ -1423,7 +1545,9 @@
           if (!callId) {
             process.reject("Cannot find call ID for link: " + link);
           }
-        }).catch(err => process.fail(err));
+        }).catch(err => {
+          process.reject(err);
+        });
       }
       return process.promise();
     };
@@ -1938,7 +2062,10 @@
 			} else {
 				process = getProvidersConfig(spaceIdentityId,ignoreEnabled);
 				process.done(function(configs) {
-					providersConfig = configs;
+					// only the platform's answer is kept: a space's or a person's one never answers another read
+					if (!spaceIdentityId) {
+						providersConfig = configs;
+					}
 				}).fail(function(err) {
 					log.error("Loading providers configuration failed", err);
 				});
@@ -2077,13 +2204,17 @@
       return localContext.promise();
     }
 
-    this.getAllProviders = async function(spaceIdentityId, ignoreEnabled) {
+    this.getAllProviders = async function(spaceIdentityId, ignoreEnabled, ofUser) {
       const webConferencing = this;
       const allProviders = $.Deferred();
       contextInitializer.then(() => {
-        webConferencing.getProvidersConfig(spaceIdentityId, null, ignoreEnabled).then((providersConfig) => {
-          const providersTypes = providersConfig.map(provider => provider.type);
-          Promise.all(
+        // The providers of the persons asked together are read in groups, a space keeps its own request
+        const configs = ofUser && spaceIdentityId && !ignoreEnabled
+          ? userProvidersGroup(spaceIdentityId).fail(err => log.error("Loading providers configuration failed", err))
+          : webConferencing.getProvidersConfig(spaceIdentityId, null, ignoreEnabled);
+        // Rejected when the configurations cannot be read or a provider cannot be looked up
+        Promise.resolve(configs)
+          .then((providersConfig) => Promise.all(
             providersConfig.map(config => {
               var configured = config.configured;
               return webConferencing.getProvider(config.type).then((provider) => {
@@ -2091,14 +2222,22 @@
                 cloneProvider.configured = configured;
                 return cloneProvider;
               });
-
             })
-          ).then(providers => {
-            allProviders.resolve(providers);
+          ))
+          .then(providers => allProviders.resolve(providers))
+          .catch(err => {
+            allProviders.reject(err);
           });
-        });
       });
       return allProviders.promise();
+    };
+    // The current user and call context in one request: the context carries the user
+    this.loadUserAndContext = function (userName, language) {
+      return this.loadContext(userName, language)
+        .then(context => {
+          return context.user ? [context.user, context]
+            : this.loadUserInfo(userName).then(user => [user, context]);
+        });
     };
     this.loadUserInfo = function (userName) {
       return fetch(`${eXo.env.portal.context}/${eXo.env.portal.rest}/webconferencing/user/${userName}`, {

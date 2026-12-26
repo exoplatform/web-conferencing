@@ -9,10 +9,8 @@
     start: function (user, context) {
       if (!startPromise) {
         startPromise = new Promise((resolve, reject) => $(function () {
-          webConferencing.loadUserInfo(eXo.env.portal.userName)
-            .then(data => user = data)
-            .then(() => webConferencing.loadContext(eXo.env.portal.userName, eXo.env.portal.language))          
-            .then(data => context = data)
+          webConferencing.loadUserAndContext(eXo.env.portal.userName, eXo.env.portal.language)
+            .then(data => [user, context] = data)
             .then(() => {
               // init context
               webConferencing.init(user, context);
