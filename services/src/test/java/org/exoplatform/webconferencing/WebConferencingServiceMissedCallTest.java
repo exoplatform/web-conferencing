@@ -151,23 +151,28 @@ class WebConferencingServiceMissedCallTest {
   void aCreatedAndStartedSpaceCallInvitesTheMembersButTheCaller() throws Exception {
     UserInfo caller = participant(CALLER, null);
     UserInfo callee = participant(CALLEE, null);
-    WebConferencingService.SpaceInfo space = groupOwner(WebConferencingService.SpaceInfo.class,
-                                                        WebConferencingService.OWNER_TYPE_SPACE,
-                                                        caller,
-                                                        callee);
-    stubCallCreation();
-    doReturn(space).when(service).spaceInfo("space1", CALL_ID);
-    // the caller is a member of the space, the only users who create its call
-    Space socialSpace = new Space();
-    service.spaceService = mock(SpaceService.class);
-    when(service.spaceService.getSpaceByPrettyName("space1")).thenReturn(socialSpace);
-    when(service.spaceService.isMember(socialSpace, CALLER)).thenReturn(true);
+    stubSpaceCallCreation(caller, callee);
 
     CallInfo call = createStartedCall(WebConferencingService.OWNER_TYPE_SPACE, "space1");
 
     assertEquals(UserState.INVITED, callee.getState());
     assertEquals(UserState.LEAVED, caller.getState());
     assertEquals(CALLER, call.getCallerId());
+    verify(service).scheduleMissedCall(CALL_ID, CALLER, call.getLastDate());
+  }
+
+  /** The members of a space are invited whatever the ids received with the call. */
+  @Test
+  void aCreatedAndStartedSpaceCallSentWithTheCallerAloneInvitesTheOtherMembers() throws Exception {
+    UserInfo caller = participant(CALLER, null);
+    UserInfo callee = participant(CALLEE, null);
+    stubSpaceCallCreation(caller, callee);
+    doReturn(mock(CallProvider.class)).when(service).getProvider("jitsi");
+
+    CallInfo call = createStartedCall(WebConferencingService.OWNER_TYPE_SPACE, "space1", "jitsi", List.of(CALLER));
+
+    assertEquals(UserState.INVITED, callee.getState());
+    assertEquals(UserState.LEAVED, caller.getState());
     verify(service).scheduleMissedCall(CALL_ID, CALLER, call.getLastDate());
   }
 
@@ -1014,8 +1019,29 @@ class WebConferencingServiceMissedCallTest {
     doNothing().when(service).scheduleMissedCall(anyString(), anyString(), any(Date.class));
   }
 
+  private void stubSpaceCallCreation(UserInfo caller, UserInfo callee) throws Exception {
+    WebConferencingService.SpaceInfo space = groupOwner(WebConferencingService.SpaceInfo.class,
+                                                        WebConferencingService.OWNER_TYPE_SPACE,
+                                                        caller,
+                                                        callee);
+    stubCallCreation();
+    doReturn(space).when(service).spaceInfo("space1", CALL_ID);
+    // the caller is a member of the space, the only users who create its call
+    Space socialSpace = new Space();
+    service.spaceService = mock(SpaceService.class);
+    when(service.spaceService.getSpaceByPrettyName("space1")).thenReturn(socialSpace);
+    when(service.spaceService.isMember(socialSpace, CALLER)).thenReturn(true);
+  }
+
   private CallInfo createStartedCall(String ownerType, String ownerId) throws Exception {
-    return service.createCall(CALL_ID, ownerId, ownerType, "Call", "pexip", List.of(CALLER, CALLEE), List.of(), true, null, null);
+    return createStartedCall(ownerType, ownerId, "pexip", List.of(CALLER, CALLEE));
+  }
+
+  private CallInfo createStartedCall(String ownerType,
+                                     String ownerId,
+                                     String providerType,
+                                     List<String> participantIds) throws Exception {
+    return service.createCall(CALL_ID, ownerId, ownerType, "Call", providerType, participantIds, List.of(), true, null, null);
   }
 
   private <T extends GroupInfo> T groupOwner(Class<T> type, String ownerType, UserInfo... members) {

@@ -26,6 +26,7 @@ import javax.annotation.security.RolesAllowed;
 
 
 import jakarta.servlet.http.HttpServletRequest;
+import javax.ws.rs.DefaultValue;
 import javax.ws.rs.FormParam;
 import javax.ws.rs.GET;
 import javax.ws.rs.POST;
@@ -382,6 +383,8 @@ public class RESTWebConferencingService implements ResourceContainer {
    *          the uri info
    * @param spaceName
    *          the space name
+   * @param withMembers
+   *          <code>false</code> to answer the space without its members
    * @return the space info response
    */
   @GET
@@ -390,7 +393,7 @@ public class RESTWebConferencingService implements ResourceContainer {
   @Operation(
           summary = "Return social space information",
           method = "GET",
-          description = "Use this method to read a Social space info used as call owner and origins. This operation is available to all Platform users.")
+          description = "Use this method to read a Social space info used as call owner and origins. The answer holds the space's members, unless members is false: it then holds no member. This operation is available to all Platform users.")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled. Space info object returned."),
     @ApiResponse(responseCode = "400", description = "Wrong request parameters: spaceName. Error code: " + ErrorInfo.CODE_CLIENT_ERROR),
     @ApiResponse(responseCode = "401", description = "Unauthorized user (conversation state not present). Error code: " + ErrorInfo.CODE_ACCESS_ERROR),
@@ -398,15 +401,20 @@ public class RESTWebConferencingService implements ResourceContainer {
     @ApiResponse(responseCode = "404", description = "Space not found or not accessible. Error code: " + ErrorInfo.CODE_NOT_FOUND_ERROR),
     @ApiResponse(responseCode = "500", description = "Internal server error due to data reading from DB, its encoding or formatting result to JSON. Error code: " + ErrorInfo.CODE_SERVER_ERROR)})
   public Response getSpaceInfo(@Context UriInfo uriInfo, 
-                               @Parameter(description = "Space pretty name, ex: 'sales_team'", required = true) @PathParam("spaceName") String spaceName) {
+                               @Parameter(description = "Space pretty name, ex: 'sales_team'", required = true) @PathParam("spaceName") String spaceName,
+                               @Parameter(description = "false to answer the space without its members") @Schema(defaultValue = "true")
+                               @DefaultValue("true") @QueryParam("members") boolean withMembers) {
     ConversationState convo = ConversationState.getCurrent();
     if (convo != null) {
       String currentUserName = convo.getIdentity().getUserId();
       if (spaceName != null && spaceName.length() > 0) {
         try {
-          GroupInfo space = webConferencing.getSpaceInfo(spaceName);
+          GroupInfo space = webConferencing.getSpaceInfo(spaceName, withMembers);
           if (space != null) {
-            if (space.getMembers().containsKey(currentUserName)) {
+            // without the members, the requester alone is read to tell whether the full answer would hold this user
+            boolean isMember = withMembers ? space.getMembers().containsKey(currentUserName)
+                                           : webConferencing.isEnabledSpaceMember(spaceName, currentUserName);
+            if (isMember) {
               return Response.ok().cacheControl(cacheControl).entity(space).build();
             } else {
               return Response.status(Status.FORBIDDEN)
