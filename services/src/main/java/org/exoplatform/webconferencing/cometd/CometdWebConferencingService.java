@@ -33,7 +33,9 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -56,7 +58,9 @@ import static org.exoplatform.webconferencing.Utils.parseISODate;
 import static org.exoplatform.webconferencing.WebConferencingService.isValidArg;
 import static org.exoplatform.webconferencing.WebConferencingService.isValidId;
 import static org.exoplatform.webconferencing.WebConferencingService.isValidText;
+import static org.exoplatform.webconferencing.cometd.CometdWebConferencingService.EventProxy.ANNOUNCE;
 import static org.exoplatform.webconferencing.cometd.CometdWebConferencingService.EventProxy.CLOSE;
+import static org.exoplatform.webconferencing.cometd.CometdWebConferencingService.EventProxy.IN_CALL;
 import static org.exoplatform.webconferencing.cometd.CometdWebConferencingService.EventProxy.INIT;
 import static org.exoplatform.webconferencing.support.CallLog.DEBUG_LEVEL;
 import static org.exoplatform.webconferencing.support.CallLog.ERROR_LEVEL;
@@ -233,6 +237,18 @@ public class CometdWebConferencingService implements Startable {
   /** How long the stop waits for the call commands already submitted, in seconds. */
   static final long                      CALL_STOP_WAIT_SECONDS                = 5;
 
+  /**
+   * How long, in seconds, a server that asked the other servers of a cluster waits for their answers before it ends
+   * the calls left started that no server holds.
+   */
+  static final long                      SERVERS_ANSWER_WAIT_SECONDS           = 30;
+
+  /**
+   * How long, in seconds, a server of a cluster waits for its CometD server to start, which asks the other servers,
+   * before it asks them without it.
+   */
+  static final long                      RELAY_START_WAIT_SECONDS              = 600;
+
   private static final String            KEY_STATE                             = "state";
   private static final String            KEY_EVENT_ID                          = "eventId";
   private static final String            KEY_GUEST_ID                          = "guestId";
@@ -263,8 +279,17 @@ public class CometdWebConferencingService implements Startable {
   /** The call handlers. */
   protected final ExecutorService        callHandlers;
 
-  /** The timer delaying what follows the end of a call window's connection by the leave grace time. */
+  /**
+   * The timer delaying what follows the end of a call window's connection by the leave grace time, and what a server
+   * of a cluster does once it started.
+   */
   protected final ScheduledExecutorService leaveGraceTimer;
+
+  /**
+   * The thread answering a server of the cluster that starts: not a thread of the call commands, which would wait
+   * behind it for as long as the answer lasts.
+   */
+  final ExecutorService                    serverAnswers;
   
   /** Cache of connected users. */
   protected final ExoCache<String, UserCallProxy>  usersCache;
@@ -275,6 +300,13 @@ public class CometdWebConferencingService implements Startable {
   static public class EventProxy implements Externalizable {
 
     /**
+     * The version of the released class, which the servers of a cluster of another version read and write: pinned, as
+     * a non-private member added to this class would change the version Java computes. A subclass, which pins none,
+     * changes its own with such a member.
+     */
+    private static final long serialVersionUID = 5558053622246076840L;
+
+    /**
      * The Constant INIT - means it's initial event type (not actually call change, but user channel connected).
      */
     public static final String INIT  = "__init";
@@ -283,6 +315,18 @@ public class CometdWebConferencingService implements Startable {
      * The Constant CLOSE - means it's closing event type (user call change, but user channel closed).
      */
     public static final String CLOSE = "__close";
+
+    /**
+     * The Constant ANNOUNCE - means a server asks the other servers of the cluster for the users connected to them and
+     * the calls their clients are subscribed to (not a call change).
+     */
+    public static final String ANNOUNCE = "__announce";
+
+    /**
+     * The Constant IN_CALL - answers {@link #ANNOUNCE}: a client is subscribed to the channel of a call on the server
+     * that answers (not a call change).
+     */
+    public static final String IN_CALL = "__in_call";
 
     /** The event type. */
     protected String           type;
@@ -1417,6 +1461,10 @@ public class CometdWebConferencingService implements Startable {
             WebConferencingService service = exoContainer.getComponentInstanceOfType(WebConferencingService.class);
             if (isCallSubscriptionAllowed(service, callId, currentUserId)) {
               addCallClient(channelId, exoContainerName, sessionId, currentUserId, exoClientId);
+              if (usersCache != null) {
+                // A server waiting for the answers counts a client that subscribes after this server answered it
+                announceCallClient(callId, currentUserId, exoClientId);
+              }
               if (LOG.isDebugEnabled()) {
                 LOG.debug("<< Added call session for " + currentUserId + ", session:" + sessionId + " (" + exoContainerName + "@"
                     + exoClientId + "), channel:" + channelId);
@@ -1751,15 +1799,29 @@ public class CometdWebConferencingService implements Startable {
           String clientId = obj.getClientId();
           EventProxy event = obj.getState();
           UserChannelContext userContext = userChannelContext.get(userId);
-          if (event.isInitial()) {
+          if (ANNOUNCE.equals(event.getType())) {
+            // A server asks, this one included: it does not answer itself
+            if (!serverId.equals(clientId)) {
+              serverAnswers.execute(CallService.this::answerServers);
+            }
+          } else if (IN_CALL.equals(event.getType())) {
+            // A client subscribed to a call, kept only while this server waits for the answers
+            Map<String, Map<String, Set<String>>> clients = namedClients.get();
+            if (clients != null) {
+              CallParticipantEvent subscribed = CallParticipantEvent.class.cast(event);
+              addClientOfCall(clients, subscribed.getCallId(), subscribed.getPartId(), clientId);
+            }
+          } else if (event.isInitial()) {
             // This event happens on remote node where this node wants to register a stub listener
             if (userContext == null || !userContext.getListener().getClientId().equals(clientId)) {
               // It's an user connected to a channel somewhere (on another cluster node)
-              // Register a stub listener in the WebConf to transfer call updates from this remote to the client one.
-              UserCallListenerStub listener = new UserCallListenerStub(key, userId, clientId);
-              webConferencing.addUserCallListener(listener);
-              // it's enough to have a first one as addUserCallListener does the same
-              clientStubs.putIfAbsent(key, listener);
+              // Register a stub listener in the WebConf to transfer call updates from this remote to the client one,
+              // once per key: a server repeats the initial event of its users to each server that starts
+              clientStubs.computeIfAbsent(key, k -> {
+                UserCallListenerStub listener = new UserCallListenerStub(k, userId, clientId);
+                webConferencing.addUserCallListener(listener);
+                return listener;
+              });
               if (LOG.isDebugEnabled()) {
                 LOG.debug("> Registered user listener stub for " + key);
               }
@@ -1869,6 +1931,18 @@ public class CometdWebConferencingService implements Startable {
     /** The authorizer of the operations on the channels of the add-on. */
     private final Authorizer                      channelAuthorizer    = this::authorizeChannel;
 
+    /** The id of this server in the cluster, drawn at its start. */
+    private final String                          serverId             = UUID.randomUUID().toString();
+
+    /** Whether this server asked the other servers, which it does once. */
+    private final AtomicBoolean                   serversAsked         = new AtomicBoolean();
+
+    /**
+     * The clients subscribed to calls on the other servers, by call and user, <code>null</code> when this server does
+     * not wait for their answers.
+     */
+    final AtomicReference<Map<String, Map<String, Set<String>>>>        namedClients = new AtomicReference<>();
+
     /**
      * Post construct.
      */
@@ -1881,8 +1955,131 @@ public class CometdWebConferencingService implements Startable {
       }
       bayeux.addListener(channelListener);
       if (usersCache != null) {
-        usersCache.addCacheListener(usersCacheListener);
+        askOtherServers();
       }
+    }
+
+    /**
+     * In a cluster, and only once: listens to the events of the other servers, asks them for the users connected to
+     * them and the clients subscribed to calls, and ends, {@value CometdWebConferencingService#SERVERS_ANSWER_WAIT_SECONDS}
+     * seconds after the question, the calls left started to whose channel no client is subscribed. When the put of the
+     * question fails, no call is ended: the calls of the other servers cannot be told from the ones left started.
+     */
+    void askOtherServers() {
+      if (!serversAsked.compareAndSet(false, true)) {
+        return;
+      }
+      namedClients.set(new ConcurrentHashMap<>());
+      usersCache.addCacheListener(usersCacheListener);
+      UserCallProxy question = new UserCallProxy("", serverId, new EventProxy(ANNOUNCE));
+      try {
+        usersCache.put(question.getId(), question);
+      } catch (RuntimeException e) {
+        LOG.warn("Cannot ask the other servers for their users and calls, the calls left started are not ended", e);
+        namedClients.set(null);
+        return;
+      }
+      afterDelay(this::endCallsNobodyHolds, SERVERS_ANSWER_WAIT_SECONDS);
+    }
+
+    /**
+     * Answers a server that asked: first, for each client subscribed to a call channel, the call and the client, then
+     * the initial event of each user connected here, so that it knows them. The calls come first as the server that
+     * asked waits a limited time before it ends the ones no server named, and each entry is put on its own, so that
+     * one that fails leaves the others sent. It runs on {@link CometdWebConferencingService#serverAnswers}, not on the
+     * thread of the cache listener, so that a replicated put never waits on the put it answers. The interruption of its
+     * thread, as at the stop of the server, ends it: the entries left are not sent.
+     */
+    void answerServers() {
+      for (Map.Entry<String, CallChannelContext> channel : callChannelContext.entrySet()) {
+        String callId = callIdOf(channel.getKey());
+        for (CallClient client : channel.getValue().clients.values()) {
+          if (Thread.currentThread().isInterrupted()) {
+            return;
+          }
+          announceCallClient(callId, client.getUserId(), client.getClientId());
+        }
+      }
+      for (UserChannelContext context : userChannelContext.values()) {
+        if (Thread.currentThread().isInterrupted()) {
+          return;
+        }
+        announceUser(context);
+      }
+    }
+
+    /**
+     * Tells the other servers that a client is subscribed to a call.
+     *
+     * @param callId the call id
+     * @param userId the user of the client
+     * @param clientId the client id
+     */
+    private void announceCallClient(String callId, String userId, String clientId) {
+      try {
+        // The key names no user, so that a server that does not know the event handles it for none
+        UserCallProxy proxy = new UserCallProxy("",
+                                                Objects.toString(clientId, ""),
+                                                new CallParticipantEvent(IN_CALL, callId, "", "", "", userId));
+        usersCache.put(proxy.getId(), proxy);
+      } catch (RuntimeException e) {
+        if (Thread.currentThread().isInterrupted()) {
+          LOG.debug("Interrupted while telling the other servers that {} is on the call {}", userId, callId, e);
+        } else {
+          LOG.warn("Cannot tell the other servers that {} is on the call {}", userId, callId, e);
+        }
+      }
+    }
+
+    /**
+     * Puts the initial event of a user connected here, as their first connection did.
+     *
+     * @param context the user's channel context
+     */
+    private void announceUser(UserChannelContext context) {
+      UserCallListener listener = context.getListener();
+      if (context.hasNoClients() || listener.getClientId() == null) {
+        return;
+      }
+      try {
+        UserCallProxy proxy = new UserCallProxy(listener.getUserId(), listener.getClientId(), new EventProxy(INIT));
+        usersCache.put(proxy.getId(), proxy);
+        if (context.hasNoClients()) {
+          // The last client left meanwhile: the closing event follows the initial one, or the server that asked keeps
+          // the user as connected
+          proxy = new UserCallProxy(listener.getUserId(), listener.getClientId(), new EventProxy(CLOSE));
+          usersCache.put(proxy.getId(), proxy);
+        }
+      } catch (RuntimeException e) {
+        if (Thread.currentThread().isInterrupted()) {
+          LOG.debug("Interrupted while telling the other servers that {} is connected", listener.getUserId(), e);
+        } else {
+          LOG.warn("Cannot tell the other servers that {} is connected", listener.getUserId(), e);
+        }
+      }
+    }
+
+    /**
+     * Ends the calls left started, given the clients subscribed to calls on any server: those named by the other
+     * servers and those subscribed on this one.
+     */
+    void endCallsNobodyHolds() {
+      Map<String, Map<String, Set<String>>> held = namedClients.getAndSet(null);
+      callChannelContext.forEach((channelId, context) -> context.clients.values()
+                                                                        .forEach(client -> addClientOfCall(held,
+                                                                                                           callIdOf(channelId),
+                                                                                                           client.getUserId(),
+                                                                                                           client.getClientId())));
+      webConferencing.endCallsLeftStarted(held);
+    }
+
+    private static void addClientOfCall(Map<String, Map<String, Set<String>>> clients,
+                                        String callId,
+                                        String userId,
+                                        String clientId) {
+      clients.computeIfAbsent(callId, k -> new ConcurrentHashMap<>())
+             .computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet())
+             .add(Objects.toString(clientId, ""));
     }
 
     /**
@@ -2575,6 +2772,11 @@ public class CometdWebConferencingService implements Startable {
       thread.setDaemon(true);
       return thread;
     });
+    this.serverAnswers = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), runnable -> {
+      Thread thread = new Thread(runnable, "webconferencing-cluster-answer");
+      thread.setDaemon(true);
+      return thread;
+    }, new ThreadPoolExecutor.DiscardPolicy());
   }
 
   /**
@@ -2586,6 +2788,16 @@ public class CometdWebConferencingService implements Startable {
    */
   protected void afterLeaveGrace(Runnable task) {
     leaveGraceTimer.schedule(task, webConferencing.getLeaveGraceTime(), TimeUnit.SECONDS);
+  }
+
+  /**
+   * Runs a task after a delay, on the timer the stop of the service ends: a task not run yet by then does not run.
+   *
+   * @param task the task
+   * @param seconds the delay
+   */
+  protected void afterDelay(Runnable task, long seconds) {
+    leaveGraceTimer.schedule(task, seconds, TimeUnit.SECONDS);
   }
 
   /**
@@ -2659,6 +2871,11 @@ public class CometdWebConferencingService implements Startable {
    */
   @Override
   public void start() {
+    if (usersCache != null) {
+      // The CometD server, once started, asks the other servers for the calls they hold; should it not start, ask
+      // them anyway, so that the calls left started end
+      afterDelay(service::askOtherServers, RELAY_START_WAIT_SECONDS);
+    }
     // instantiate processor after the eXo container start, to let start-dependent logic worked before us
     final AtomicReference<ServerAnnotationProcessor> processor = new AtomicReference<>();
     // need initiate process after Bayeux server starts
@@ -2716,7 +2933,9 @@ public class CometdWebConferencingService implements Startable {
   }
 
   /**
-   * Ends the leave grace timer, then the call commands: no new command starts, and the stop waits up to
+   * Ends the leave grace timer, so that what it has not run yet, the end of the calls left started in a cluster
+   * included, does not run, and interrupts the answer to a starting server, which then sends no further entry, then ends
+   * the call commands: no new command starts, and the stop waits up to
    * {@link #CALL_STOP_WAIT_SECONDS} seconds for the commands already submitted, a leave or a stop of a call among them, so
    * that they reach the store before the node goes down. A command still running past that wait is not waited for: its
    * thread is a daemon and ends with the JVM. A command submitted after the stop is dropped.
@@ -2724,6 +2943,7 @@ public class CometdWebConferencingService implements Startable {
   @Override
   public void stop() {
     leaveGraceTimer.shutdownNow();
+    serverAnswers.shutdownNow();
     callHandlers.shutdown();
     try {
       if (!callHandlers.awaitTermination(CALL_STOP_WAIT_SECONDS, TimeUnit.SECONDS)) {

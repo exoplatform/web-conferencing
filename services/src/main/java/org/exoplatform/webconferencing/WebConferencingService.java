@@ -78,6 +78,7 @@ import org.exoplatform.commons.api.settings.data.Scope;
 import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.commons.utils.CommonsUtils;
 import org.exoplatform.commons.utils.ListAccess;
+import org.exoplatform.container.ExoContainer;
 import org.exoplatform.container.ExoContainerContext;
 import org.exoplatform.container.PortalContainer;
 import org.exoplatform.container.component.ComponentPlugin;
@@ -652,6 +653,9 @@ public class WebConferencingService implements Startable {
   protected final LinkManager                        linkManager;
 
   private AbstractCodec                              codec;
+
+  /** When this server started: a call last started before it was left started by a previous run, or runs elsewhere. */
+  private final Date                                 serverStart            = new Date();
 
   /** The size limit of a recording upload, in MB, 0 for none. */
   protected final int                                recordingUploadLimitMB;
@@ -1967,18 +1971,95 @@ public class WebConferencingService implements Startable {
   public void initializeStartedCallsState() {
     try {
       List<CallEntity> savedCalls = callStorage.findGroupCallsByState(CallState.STARTED);
-      savedCalls.stream().forEach(callEntity -> {
-        try {
-          int parts = participantsStorage.updateParticipantStateByCallId(UserState.LEAVED, callEntity.getId());
-          LOG.info("State of {} participants of call {} were updated to {} ", parts, callEntity.getId(), UserState.LEAVED);
-        } catch (Exception e) {
-          LOG.error("Error while updating participants state ", e);
-        }
-      });
+      savedCalls.stream().forEach(callEntity -> leaveParticipants(callEntity.getId()));
       int calls = callStorage.updateStartedCallState(CallState.STOPPED);
       LOG.info("{} Calls state were updated to {} ", calls, CallState.STOPPED);
     } catch (Exception e) {
       LOG.error("Error while getting saved started calls");
+    }
+  }
+
+  /**
+   * Ends, in a cluster, what a previous run left of the calls last started before this server started. A call to
+   * whose channel no client is subscribed, on this server or on another, is stopped, the participants of a group one
+   * set leaved, as {@link #initializeStartedCallsState()} does. In a group call a client is subscribed to, each joined
+   * participant keeps only their clients subscribed to it, and the ones left with none are set leaved. A group call in
+   * which no participant then stays joined is ended as one no client is subscribed to; one whose participants cannot be
+   * read or updated is kept. No user listener is notified. A call started since is not changed. A client that
+   * subscribes or joins, or a call started again, after the clients were read and before the statements run is not
+   * seen: the call can be stopped, or the participant set leaved, although they are in it. It runs in a request of the
+   * portal container.
+   *
+   * @param heldClients the clients subscribed to calls, by call id then user id
+   */
+  public void endCallsLeftStarted(Map<String, Map<String, Set<String>>> heldClients) {
+    RequestLifeCycle.begin(PortalContainer.getInstance());
+    try {
+      // A storage keeping whole seconds may read a call's start a second later or earlier than it was
+      Date latestStart = new Date(serverStart.getTime() - LAST_DATE_PRECISION);
+      Set<String> keptCallIds = new HashSet<>(heldClients.keySet());
+      for (CallEntity call : callStorage.findGroupCallsByState(CallState.STARTED)) {
+        if (call.getLastDate() == null || call.getLastDate().before(latestStart)) {
+          Map<String, Set<String>> clients = heldClients.get(call.getId());
+          if (clients == null || !keepSubscribedClients(call.getId(), clients)) {
+            leaveParticipants(call.getId());
+            keptCallIds.remove(call.getId());
+          }
+        }
+      }
+      int calls = callStorage.updateStartedCallState(CallState.STOPPED, latestStart, keptCallIds);
+      LOG.info("{} Calls state were updated to {} ", calls, CallState.STOPPED);
+    } catch (Exception e) {
+      LOG.warn("Error ending the calls left started", e);
+    } finally {
+      RequestLifeCycle.end();
+    }
+  }
+
+  /**
+   * Keeps, for each joined participant of a call, only the clients subscribed to its channel, and sets those left
+   * with none leaved.
+   *
+   * @param callId the call id
+   * @param clients the clients subscribed to the channel of the call, by user id
+   * @return <code>false</code> when no participant stays joined, <code>true</code> when one does or when the
+   *         participants cannot be read or updated
+   */
+  private boolean keepSubscribedClients(String callId, Map<String, Set<String>> clients) {
+    try {
+      boolean stillJoined = false;
+      for (ParticipantEntity part : participantsStorage.findCallParts(callId)) {
+        if (UserState.JOINED.equals(part.getState())) {
+          Set<String> subscribed = clients.getOrDefault(part.getId(), Collections.emptySet());
+          String kept = UserInfo.retainClientIds(part.getClientId(), subscribed);
+          if (kept == null) {
+            part.setState(UserState.LEAVED);
+          }
+          if (kept == null || !kept.equals(part.getClientId())) {
+            part.setClientId(kept);
+            participantsStorage.update(part);
+          }
+          stillJoined |= kept != null;
+        }
+      }
+      return stillJoined;
+    } catch (Exception e) {
+      LOG.error("Error while updating participants state ", e);
+      return true;
+    }
+  }
+
+  /**
+   * Sets the participants of a call leaved.
+   *
+   * @param callId the call id
+   */
+  private void leaveParticipants(String callId) {
+    try {
+      int parts = participantsStorage.updateParticipantStateByCallId(UserState.LEAVED, callId);
+      LOG.info("State of {} participants of call {} were updated to {} ", parts, callId, UserState.LEAVED);
+    } catch (Exception e) {
+      LOG.error("Error while updating participants state ", e);
     }
   }
 
@@ -2761,8 +2842,10 @@ public class WebConferencingService implements Startable {
   /**
    * Schedules the missed call check of a call that just started, for when its incoming call alert timed out
    * on every client (see {@link #getMissedCallCheckDelay()}). The check runs on this server only: a restart
-   * stops every started call anyway (see {@link #initializeStartedCallsState()}). A participant who answered
-   * the alert but whose join reaches the server after the check still gets the missed call notification.
+   * stops every started call anyway (see {@link #initializeStartedCallsState()}), but in a cluster, where a call
+   * somebody is still in keeps running, its participants who missed it being notified when it stops (see
+   * {@link #endCallsLeftStarted(Map)}). A participant who answered the alert but whose join reaches the server
+   * after the check still gets the missed call notification.
    *
    * @param callId the call id
    * @param callerId the user who started the call
@@ -2803,7 +2886,8 @@ public class WebConferencingService implements Startable {
    * Notifies, out of the request that stopped the call, the participants a call stopped before they answered
    * its incoming call alert, whatever stopped it: the caller hanging up, every other participant leaving, a
    * client stopping or deleting the call, or its call channel ending. A call stopped when the
-   * server starts (see {@link #initializeStartedCallsState()}) or deleted as outdated does not get here.
+   * server starts (see {@link #initializeStartedCallsState()} and {@link #endCallsLeftStarted(Map)}) or deleted
+   * as outdated does not get here.
    *
    * @param call the stopped call, as it was when it stopped
    * @param invitedIds the participants still invited when the call stopped
@@ -3963,7 +4047,10 @@ public class WebConferencingService implements Startable {
       if (cleaned > 0) {
         LOG.info("Cleaned " + cleaned + " expired user calls.");
       }
-      initializeStartedCallsState();
+      // In a cluster a started call may run on another server: the CometD service ends those no server holds
+      if (!ExoContainer.hasProfile("cluster")) {
+        initializeStartedCallsState();
+      }
     } catch (Throwable e) {
       LOG.warn("Error cleaning calls from previous server execution", e);
     } finally {

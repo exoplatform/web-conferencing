@@ -20,11 +20,14 @@
 package org.exoplatform.webconferencing;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
@@ -320,6 +323,23 @@ public class UserInfo extends IdentityInfo {
    */
   public boolean hasSameClientId(String clientId) {
     return clientId != null && clientIds().stream().anyMatch(id -> unmarked(id).equals(clientId));
+  }
+
+  /**
+   * Keeps, among the clients of a user in a call, those of a set, the one they started the call from included.
+   *
+   * @param clientIds the client ids, as {@link #getClientId()} returns them, or <code>null</code> for none
+   * @param kept the client ids to keep
+   * @return the client ids kept, in the same form, <code>null</code> for none
+   */
+  static String retainClientIds(String clientIds, Set<String> kept) {
+    if (clientIds == null) {
+      return null;
+    }
+    String retained = Arrays.stream(clientIds.split(CLIENT_IDS_SEPARATOR))
+                            .filter(id -> !id.isEmpty() && kept.contains(unmarked(id)))
+                            .collect(Collectors.joining(CLIENT_IDS_SEPARATOR));
+    return retained.isEmpty() ? null : retained;
   }
 
   private List<String> clientIds() {
