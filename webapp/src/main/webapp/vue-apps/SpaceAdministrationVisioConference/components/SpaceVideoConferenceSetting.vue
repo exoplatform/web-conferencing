@@ -96,12 +96,13 @@ export default {
     this.isVideoConferenceEnabled();
     this.getActiveProvidersForSpace();
     this.$root.$on('refresh-video-conferences', this.getActiveProvidersForSpace);
-    document.addEventListener('hideSettingsApps', (event) => {
-      if (event && event.detail && this.id !== event.detail) {
-        this.displayed = false;
-      }
-    });
-    document.addEventListener('showSettingsApps', () => this.displayed = true);
+    document.addEventListener('hideSettingsApps', this.handleHideSettingsApps);
+    document.addEventListener('showSettingsApps', this.handleShowSettingsApps);
+  },
+  beforeDestroy() {
+    this.$root.$off('refresh-video-conferences', this.getActiveProvidersForSpace);
+    document.removeEventListener('hideSettingsApps', this.handleHideSettingsApps);
+    document.removeEventListener('showSettingsApps', this.handleShowSettingsApps);
   },
   computed: {
     switchAriaLabel() {
@@ -114,6 +115,14 @@ export default {
     },
   },
   methods: {
+    handleHideSettingsApps(event) {
+      if (event && event.detail && this.id !== event.detail) {
+        this.displayed = false;
+      }
+    },
+    handleShowSettingsApps() {
+      this.displayed = true;
+    },
     getActiveProvidersForSpace() {
       this.$videoConferenceService.getActiveProvidersForSpace(this.spaceId)
         .then((activeProviders) => {

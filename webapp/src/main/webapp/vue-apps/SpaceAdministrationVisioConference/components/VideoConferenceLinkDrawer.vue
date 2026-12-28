@@ -91,6 +91,9 @@ export default {
   created() {
     this.$root.$on('open-video-conference-link-drawer', this.open);
   },
+  beforeDestroy() {
+    this.$root.$off('open-video-conference-link-drawer', this.open);
+  },
   computed: {
     disabled() { 
       return (this.videoConference &&this.videoConferenceLink === this.videoConference.url) || !this.isValidForm;
