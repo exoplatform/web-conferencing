@@ -34,7 +34,7 @@ import {withTimeout} from '../CallLauncher.js';
 
 // Behind the plain button of a user card, how long the other connectors are waited for once one gave its button
 const LATE_CONNECTOR_WAIT_MS = 4000;
-// How long the plain button of a user card waits for each connector to load
+// How long the call buttons of a user card wait for each connector to load
 const CARD_PROVIDER_WAIT_MS = 7000;
 // Behind the plain button of a user card, how long the links of the person are waited for
 const LINK_WAIT_MS = 4000;
@@ -185,7 +185,7 @@ export default {
           context.parentClasses = this.parentClass;
           const id = context.isSpace ? context.spaceId : context.isUser ? context.userId : context.roomId;
           const buildCount = ++this.buildCount;
-          const providerWait = this.params && this.params.behindCardButton && CARD_PROVIDER_WAIT_MS;
+          const providerWait = this.params && this.params.isCard && CARD_PROVIDER_WAIT_MS;
           webConferencing.getAllProviders(id, null, providerWait).then(providers => {
             const connectors = providers.filter(provider => provider.isInitialized && provider.configured);
             const connectorButtons = connectors.map(provider => new Promise(resolve => resolve(provider.callButton(context)))

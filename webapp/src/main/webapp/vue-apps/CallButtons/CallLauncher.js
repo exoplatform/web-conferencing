@@ -68,11 +68,12 @@ export function isWindowBlocked(error) {
  * reports its failure.
  *
  * @param {Object} options the call to start
- * @param {String} options.windowName name of the call window
+ * @param {String} options.windowName name of the call window, after a connector and its id of the call. Without a link,
+ *          the call is started by the button of that connector when it is there
  * @param {String} options.callId id of the call
  * @param {Object} options.preparing what the window says until then: its message, and personName, a function returning a
  *          promise of the name of the person called
- * @param {Function} options.loadCallButtons returns a promise of the call buttons, the one to start first; it is given a
+ * @param {Function} options.loadCallButtons returns a promise of the call buttons, those of links first; it is given a
  *          promise resolved when the time to start the call is nearly over
  * @param {Function} options.onFailure called when the call is known not to start
  * @returns {Promise} resolved once the call is requested or given up, the same one while that call is being prepared
@@ -113,7 +114,7 @@ export function launchCall({windowName, callId, preparing, loadCallButtons, onFa
         if (!alreadyBlank) {
           showPreparing(callWindow, preparing);
         }
-        return startIn(callWindow, callButtons);
+        return startIn(callWindow, callButtons, windowName);
       }).then(() => {
         call.started = true;
       }))
@@ -165,10 +166,14 @@ function writePreparing(callWindow, {message, personName}) {
   personName().then(value => name.textContent = value || '', () => null);
 }
 
-function startIn(callWindow, callButtons) {
-  const callSettings = callButtons
+function startIn(callWindow, callButtons, windowName) {
+  const startable = callButtons
     .map(button => button.callSettings)
-    .find(settings => settings && (settings.urlConnector || settings.provider && settings.provider.startCall));
+    .filter(settings => settings && (settings.urlConnector || settings.provider && settings.provider.startCall));
+  // a link comes first; then the connector the window is named after, so that a later click finds the call in it
+  const callSettings = startable.find(settings => settings.urlConnector)
+    || startable.find(settings => `${settings.provider.getType()}-${settings.callId}` === windowName)
+    || startable[0];
   if (!callSettings) {
     throw new Error('No call connector');
   }
