@@ -162,9 +162,14 @@ class InstallationSecretServiceTest {
   }
 
   @Test
+  void aUsableConfiguredValueIsGivenWithoutTheWhiteSpaceAroundIt() {
+    assertEquals(OWN, service.prepare(NAME, "  " + OWN + " \t", sha256(REFUSED)).get());
+  }
+
+  @Test
   void anUnsetValueIsReplacedByAStoredRandomOne() {
     assertStoredRandomSecret(resolved(null));
-    assertEquals(List.of("The secret of " + NAME + " is generated and stored: none is configured"), infos());
+    assertEquals(List.of("The secret of " + NAME + " is generated and stored"), infos());
   }
 
   @Test
@@ -180,7 +185,15 @@ class InstallationSecretServiceTest {
   @Test
   void aShortValueIsReplacedByAStoredRandomOne() {
     assertStoredRandomSecret(resolved("a-short-value"));
-    assertTrue(infos().isEmpty());
+    assertEquals(List.of("The secret of " + NAME + " is generated and stored"), infos());
+  }
+
+  @Test
+  void anUnusableValueIsReplacedByTheStoredOneWhichIsSaidToBeRead() {
+    store.put(KEY, ENCODED + STORED);
+
+    assertEquals(STORED, resolved("a-short-value"));
+    assertEquals(List.of("The secret of " + NAME + " is read from the database"), infos());
   }
 
   @Test
@@ -225,7 +238,18 @@ class InstallationSecretServiceTest {
         .thenAnswer(invocation -> read(invocation.getArgument(2)));
 
     assertStoredRandomSecret(resolved(null));
-    assertEquals(List.of("The secret of " + NAME + " is resolved"), infos());
+    assertEquals(List.of("The secret of " + NAME + " is generated and stored"), infos());
+  }
+
+  @Test
+  void aStoredValueReadAfterAFailedAttemptIsSaidToBeRead() {
+    store.put(KEY, ENCODED + STORED);
+    when(settingService.get(any(Context.class), any(Scope.class), anyString()))
+        .thenThrow(new IllegalStateException("no database"))
+        .thenAnswer(invocation -> read(invocation.getArgument(2)));
+
+    assertEquals(STORED, resolved(null));
+    assertEquals(List.of("The secret of " + NAME + " is read from the database"), infos());
   }
 
   @Test

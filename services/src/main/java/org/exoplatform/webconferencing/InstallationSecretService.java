@@ -135,9 +135,10 @@ public class InstallationSecretService implements Startable {
 
   /**
    * Prepares a secret and returns at once. A usable configured value is ready
-   * immediately. Otherwise the stored secret is read, or generated and stored,
-   * in a background thread once this component is started, and tried again every
-   * minute until it succeeds or the container stops.
+   * immediately, without the white space around it. Otherwise the stored secret
+   * is read, or generated and stored, in a background thread once this component
+   * is started, and tried again every minute until it succeeds or the container
+   * stops.
    *
    * @param name the name of the secret, which names its global setting
    * @param configuredSecret the value the installation configured, if any
@@ -147,15 +148,14 @@ public class InstallationSecretService implements Startable {
    */
   public InstallationSecret prepare(String name, String configuredSecret, String... refusedSha256) {
     if (isOwnSecret(configuredSecret, refusedSha256)) {
-      return new InstallationSecret(CompletableFuture.completedFuture(configuredSecret));
+      return new InstallationSecret(CompletableFuture.completedFuture(configuredSecret.trim()));
     }
-    boolean configured = StringUtils.isNotBlank(configuredSecret);
-    if (configured) {
+    if (StringUtils.isNotBlank(configuredSecret)) {
       LOG.warn("The configured value of {} is not used: it must be a random value of at least 32 characters. A generated one is used instead.",
                name);
     }
     CompletableFuture<String> secret = new CompletableFuture<>();
-    attemptOnceStarted(() -> attempt(name, configured, secret, null));
+    attemptOnceStarted(() -> attempt(name, secret, null));
     return new InstallationSecret(secret);
   }
 
@@ -184,15 +184,13 @@ public class InstallationSecretService implements Startable {
     }
   }
 
-  private void attempt(String name, boolean configured, CompletableFuture<String> secret, String lastFailure) {
+  private void attempt(String name, CompletableFuture<String> secret, String lastFailure) {
     try {
       AtomicBoolean created = new AtomicBoolean();
       String resolved = resolve(name, created);
-      if (lastFailure != null) {
-        LOG.info("The secret of {} is resolved", name);
-      } else if (!configured && created.get()) {
-        LOG.info("The secret of {} is generated and stored: none is configured", name);
-      } else if (!configured) {
+      if (created.get()) {
+        LOG.info("The secret of {} is generated and stored", name);
+      } else {
         LOG.info("The secret of {} is read from the database", name);
       }
       secret.complete(resolved);
@@ -207,7 +205,7 @@ public class InstallationSecretService implements Startable {
                   name,
                   e);
       }
-      executor.schedule(() -> attempt(name, configured, secret, failure), retryMillis, TimeUnit.MILLISECONDS);
+      executor.schedule(() -> attempt(name, secret, failure), retryMillis, TimeUnit.MILLISECONDS);
     }
   }
 
