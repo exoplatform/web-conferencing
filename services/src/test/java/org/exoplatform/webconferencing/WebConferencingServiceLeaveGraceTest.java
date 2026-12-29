@@ -30,15 +30,15 @@ import org.exoplatform.container.xml.ValueParam;
 import org.exoplatform.web.security.codec.CodecInitializer;
 
 /**
- * The leave grace time, how long the leave of a call window whose connection
- * ended waits, is read from the service's init params: 0 seconds, the leave
- * applying once the end is detected, when unset or wrong.
+ * The leave grace time, how long the leave of a call window whose subscription
+ * to its call ended waits, is read from the service's init params: 10 seconds
+ * when unset or wrong, and 0, the leave applying at once, only when set so.
  */
 class WebConferencingServiceLeaveGraceTest {
 
   @Test
-  void theLeaveGraceTimeIs0SecondsWhenUnset() {
-    assertEquals(0, service(null).getLeaveGraceTime());
+  void theLeaveGraceTimeIs10SecondsWhenUnset() {
+    assertEquals(10, service(null).getLeaveGraceTime());
   }
 
   @Test
@@ -49,10 +49,10 @@ class WebConferencingServiceLeaveGraceTest {
   }
 
   @Test
-  void aWrongLeaveGraceTimeFallsBackTo0Seconds() {
-    assertEquals(0, service("-1").getLeaveGraceTime());
-    assertEquals(0, service("soon").getLeaveGraceTime());
-    assertEquals(0, service(String.valueOf(WebConferencingService.MAX_LEAVE_GRACE_TIME + 1)).getLeaveGraceTime());
+  void aWrongLeaveGraceTimeFallsBackTo10Seconds() {
+    assertEquals(10, service("-1").getLeaveGraceTime());
+    assertEquals(10, service("soon").getLeaveGraceTime());
+    assertEquals(10, service(String.valueOf(WebConferencingService.MAX_LEAVE_GRACE_TIME + 1)).getLeaveGraceTime());
   }
 
   private WebConferencingService service(String leaveGraceTime) {

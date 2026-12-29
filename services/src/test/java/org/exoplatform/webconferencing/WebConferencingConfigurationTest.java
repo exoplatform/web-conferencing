@@ -32,7 +32,7 @@ import org.exoplatform.container.xml.Configuration;
  * The Kernel configuration of the webapp, which declares the service, is read
  * by the Kernel's own parser: a file it refuses is not loaded at startup, and
  * every component it declares, the service first, is then missing. The leave
- * grace time it gives the service defaults to 0 seconds.
+ * grace time it gives the service defaults to 10 seconds.
  */
 class WebConferencingConfigurationTest {
 
@@ -40,10 +40,10 @@ class WebConferencingConfigurationTest {
                                           Path.of("..", "webapp", "src", "main", "webapp", "WEB-INF", "conf", "webconferencing", "configuration.xml");
 
   @Test
-  void theServiceConfigurationGivesALeaveGraceTimeOf0Seconds() throws Exception {
+  void theServiceConfigurationGivesALeaveGraceTimeOf10Seconds() throws Exception {
     Component service = read(CONFIGURATION).getComponent(WebConferencingService.class.getName());
 
-    assertEquals("0", service.getInitParams().getValueParam(WebConferencingService.LEAVE_GRACE_TIME).getValue());
+    assertEquals("10", service.getInitParams().getValueParam(WebConferencingService.LEAVE_GRACE_TIME).getValue());
   }
 
   private Configuration read(Path path) throws Exception {

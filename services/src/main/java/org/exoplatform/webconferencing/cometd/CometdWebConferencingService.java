@@ -1089,9 +1089,8 @@ public class CometdWebConferencingService implements Startable {
     /**
      * Leaves a call from the client of a session whose subscription to the call channel ended, once the leave
      * grace time passed. A window whose session expired that subscribed again meanwhile, reconnected with the same
-     * client, stays in the call: with a grace time shorter than its reconnection, the default one included, it
-     * subscribes again too late and its user leaves the call. On a call no longer found, the channel's clients are
-     * forgotten.
+     * client, stays in the call: with a grace time shorter than its reconnection, it subscribes again too late and
+     * its user leaves the call. On a call no longer found, the channel's clients are forgotten.
      *
      * @param channelId the call channel id
      * @param callId the call id
