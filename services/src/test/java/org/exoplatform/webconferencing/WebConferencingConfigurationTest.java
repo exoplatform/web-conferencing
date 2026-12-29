@@ -67,6 +67,18 @@ class WebConferencingConfigurationTest {
   }
 
   @Test
+  void theSecretKeyIsEmptyUnlessConfigured() throws Exception {
+    Configuration configuration = read(CONFIGURATION);
+    Component service = configuration.getComponent(WebConferencingService.class.getName());
+
+    assertNotNull(configuration.getComponent(InstallationSecretService.class.getName()));
+    assertEquals("",
+                 service.getInitParams()
+                        .getPropertiesParam(WebConferencingService.JWT_CONFIGURATION_PROPERTIES)
+                        .getProperty(WebConferencingService.SECRET_KEY));
+  }
+
+  @Test
   void theMissedCallNotificationConfigurationIsReadByTheKernel() throws Exception {
     assertTrue(read(NOTIFICATION_CONFIGURATION).toXML().contains("MissedCallPlugin"));
     Configuration portal = read(PORTAL_CONFIGURATION);

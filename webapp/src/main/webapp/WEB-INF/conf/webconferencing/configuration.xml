@@ -25,6 +25,9 @@
   xmlns="http://www.exoplatform.org/xml/ns/kernel_1_3.xsd">
 
   <component>
+    <type>org.exoplatform.webconferencing.InstallationSecretService</type>
+  </component>
+  <component>
     <type>org.exoplatform.webconferencing.WebConferencingService</type>
     <init-params>
       <value-param>
@@ -39,7 +42,8 @@
       </value-param>
       <properties-param>
         <name>jwt-configuration</name>
-        <property name="secret-key" value="${webconferencing.jwt.secret:mQzPudDBpSAqUwM0FY2r86gNAd6be5tN1xqwdFDOb4Us1DT4Tm}" />
+        <description>Secret of the call session tokens: an own value of 32 characters or more, or none for one generated and stored</description>
+        <property name="secret-key" value="${webconferencing.jwt.secret:}" />
       </properties-param>
       <properties-param>
         <name>recording-configuration</name>

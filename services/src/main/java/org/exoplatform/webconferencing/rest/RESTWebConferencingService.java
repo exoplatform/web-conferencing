@@ -49,6 +49,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.apache.commons.lang3.StringUtils;
+import org.exoplatform.commons.exception.ObjectNotFoundException;
 import org.exoplatform.services.log.ExoLogger;
 import org.exoplatform.services.log.Log;
 import org.exoplatform.services.resources.LocaleConfigService;
@@ -701,6 +702,7 @@ public class RESTWebConferencingService implements ResourceContainer {
   @Operation(summary = "update a Video Conference enabled", method = "POST", description = "This updates a VideoConference enabled")
   @ApiResponses(value = { @ApiResponse(responseCode = "200", description = "Request fulfilled"),
       @ApiResponse(responseCode = "401", description = "Unauthorized"),
+      @ApiResponse(responseCode = "404", description = "Call provider not found"),
       @ApiResponse(responseCode = "500", description = "Internal server error") })
   public Response updateVideoConferenceEnabled(@Parameter(description = "Space Id", required = true) @QueryParam("spaceId") String spaceId,
                                                @Parameter(description = "enabled", required = true) @QueryParam("enabled") boolean enabled,
@@ -714,6 +716,8 @@ public class RESTWebConferencingService implements ResourceContainer {
     try {
       webConferencing.updateVideoConferenceEnabled(spaceId, enabled, provider);
       return Response.ok().build();
+    } catch (ObjectNotFoundException e) {
+      return Response.status(Response.Status.NOT_FOUND).entity("Call provider not found").build();
     } catch (Exception e) {
       LOG.warn("Error updating a VideoConference enabled", e);
       return Response.serverError().entity(e.getMessage()).build();

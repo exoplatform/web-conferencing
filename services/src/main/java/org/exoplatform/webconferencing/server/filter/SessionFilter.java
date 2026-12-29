@@ -20,6 +20,8 @@ import io.jsonwebtoken.security.Keys;
 
 /**
  * The Class SessionFilter adds/refreshes webconf session cookie to the response.
+ * No cookie is added while the secret key that signs it is not available: a
+ * later request adds it.
  */
 public class SessionFilter implements Filter {
 
@@ -37,15 +39,12 @@ public class SessionFilter implements Filter {
 
     HttpServletRequest httpReq = (HttpServletRequest) request;
     HttpServletResponse httpRes = (HttpServletResponse) response;
-    if (httpReq.getRemoteUser() != null) {
-      ExoContainer container = ExoContainerContext.getCurrentContainer();
-      WebConferencingService webconfService =
-                                            (WebConferencingService) container.getComponentInstanceOfType(WebConferencingService.class);
-
+    String secretKey = httpReq.getRemoteUser() == null ? null : getSecretKey();
+    if (secretKey != null) {
       String sessionToken = Jwts.builder()
                                 .setSubject("exo-webconf")
                                 .claim("username", httpReq.getRemoteUser())
-                                .signWith(Keys.hmacShaKeyFor(webconfService.getSecretKey().getBytes()))
+                                .signWith(Keys.hmacShaKeyFor(secretKey.getBytes()))
                                 .compact();
       Cookie cookie = new Cookie(WebConferencingService.SESSION_TOKEN_COOKIE, sessionToken);
       cookie.setPath("/");
@@ -56,6 +55,13 @@ public class SessionFilter implements Filter {
     }
 
     chain.doFilter(request, response);
+  }
+
+  private String getSecretKey() {
+    ExoContainer container = ExoContainerContext.getCurrentContainer();
+    WebConferencingService webconfService =
+                                          (WebConferencingService) container.getComponentInstanceOfType(WebConferencingService.class);
+    return webconfService.getSecretKeyIfReady();
   }
 
 }
