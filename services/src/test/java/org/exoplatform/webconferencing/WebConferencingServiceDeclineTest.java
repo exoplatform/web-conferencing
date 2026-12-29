@@ -103,7 +103,8 @@ class WebConferencingServiceDeclineTest {
                                              null,
                                              initParams,
                                              null,
-                                             mock(CodecInitializer.class)));
+                                             mock(CodecInitializer.class),
+                                             mock(InstallationSecretService.class)));
     leavedEvents = new ArrayList<>();
     service.addUserCallListener(recordingListener(CALLER));
     service.addUserCallListener(recordingListener(CALLEE));

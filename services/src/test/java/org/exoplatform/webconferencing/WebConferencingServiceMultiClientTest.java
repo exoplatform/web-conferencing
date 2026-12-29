@@ -91,8 +91,10 @@ class WebConferencingServiceMultiClientTest {
                                              null,
                                              initParams,
                                              null,
-                                             mock(CodecInitializer.class)));
+                                             mock(CodecInitializer.class),
+                                             mock(InstallationSecretService.class)));
     leavedEvents = new ArrayList<>();
+    doReturn(mock(CallProvider.class)).when(service).getProvider("pexip");
     service.addUserCallListener(recordingListener(CALLER));
     service.addUserCallListener(recordingListener(CALLEE));
     service.addUserCallListener(recordingListener(OTHER));
