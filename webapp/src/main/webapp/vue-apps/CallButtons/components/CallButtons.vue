@@ -191,7 +191,8 @@ export default {
               }
             })).then(() => {
               // Tri en fonction de la valeur de l'attribut "urlConnector"
-              callButtons.sort((a, b) => (b.callSettings.urlConnector ? 1 : -1) - (a.callSettings.urlConnector ? 1 : -1));
+              const rank = ({callSettings}) => Number(Boolean(callSettings && callSettings.urlConnector));
+              callButtons.sort((a, b) => rank(b) - rank(a));
               return Promise.allSettled(callButtons).then(resCallButtons => {
                 resCallButtons.forEach(button => {
                   if (button.status === 'fulfilled') {
@@ -207,6 +208,8 @@ export default {
             
           }).catch(err => {
             this.log.error('Error building call buttons', err);
+            // The buttons which could not be created would fail again
+            this.providersButton.splice(0);
             thevue.createButtons();
           });
         } else if (context && !context.details) {
