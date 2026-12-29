@@ -157,15 +157,17 @@ class WebConferencingServiceStartTest {
 
     endCallsLeftStarted(held);
 
-    verify(participantsStorage).updateParticipantStateByCallId(UserState.LEAVED, "left");
-    verify(participantsStorage).updateParticipantStateByCallId(UserState.LEAVED, "no-date");
-    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), eq("held"));
-    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), eq("within-the-precision"));
-    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), eq("recent"));
-    verify(participantsStorage).findCallParts("held");
-    verify(participantsStorage, never()).findCallParts("recent-held");
     ArgumentCaptor<Date> latestStart = ArgumentCaptor.forClass(Date.class);
     verify(callStorage).updateStartedCallState(eq(CallState.STOPPED), latestStart.capture(), eq(held.keySet()));
+    // The participants' statement checks the call against the same date as the calls' one
+    verify(participantsStorage).updateParticipantStateByCallId(UserState.LEAVED, "left", latestStart.getValue());
+    verify(participantsStorage).updateParticipantStateByCallId(UserState.LEAVED, "no-date", latestStart.getValue());
+    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), eq("held"), any());
+    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), eq("within-the-precision"), any());
+    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), eq("recent"), any());
+    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), anyString());
+    verify(participantsStorage).findCallParts("held");
+    verify(participantsStorage, never()).findCallParts("recent-held");
     long start = latestStart.getValue().getTime() + WebConferencingService.LAST_DATE_PRECISION;
     assertTrue(start >= createdAfter && start <= createdBefore, "The calls started since the server started are kept");
     verify(callStorage, never()).updateStartedCallState(anyString());
@@ -225,7 +227,7 @@ class WebConferencingServiceStartTest {
       used.add(inRequest.get());
       return List.of(call("left", null), call(CALL_ID, null));
     });
-    when(participantsStorage.updateParticipantStateByCallId(anyString(), anyString())).thenAnswer(invocation -> {
+    when(participantsStorage.updateParticipantStateByCallId(anyString(), anyString(), any())).thenAnswer(invocation -> {
       used.add(inRequest.get());
       return 1;
     });
@@ -276,7 +278,7 @@ class WebConferencingServiceStartTest {
     endCallsLeftStarted(Map.of(CALL_ID, Map.of(JOHN, Set.of("john-window"))));
 
     assertParticipant(alice, UserState.LEAVED, null);
-    verify(participantsStorage).updateParticipantStateByCallId(UserState.LEAVED, CALL_ID);
+    verify(participantsStorage).updateParticipantStateByCallId(eq(UserState.LEAVED), eq(CALL_ID), any(Date.class));
     verify(callStorage).updateStartedCallState(eq(CallState.STOPPED), any(Date.class), eq(Set.of()));
   }
 
@@ -290,7 +292,7 @@ class WebConferencingServiceStartTest {
 
     assertParticipant(john, UserState.JOINED, "john-window");
     assertParticipant(alice, UserState.LEAVED, null);
-    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), anyString());
+    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), anyString(), any());
     verify(callStorage).updateStartedCallState(eq(CallState.STOPPED), any(Date.class), eq(Set.of(CALL_ID)));
   }
 
@@ -301,7 +303,7 @@ class WebConferencingServiceStartTest {
 
     endCallsLeftStarted(Map.of(CALL_ID, Map.of(JOHN, Set.of("john-window"))));
 
-    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), anyString());
+    verify(participantsStorage, never()).updateParticipantStateByCallId(anyString(), anyString(), any());
     verify(callStorage).updateStartedCallState(eq(CallState.STOPPED), any(Date.class), eq(Set.of(CALL_ID)));
   }
 

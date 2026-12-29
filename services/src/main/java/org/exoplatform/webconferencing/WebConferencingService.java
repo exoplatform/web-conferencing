@@ -1986,9 +1986,10 @@ public class WebConferencingService implements Startable {
    * participant keeps only their clients subscribed to it, and the ones left with none are set leaved. A group call in
    * which no participant then stays joined is ended as one no client is subscribed to; one whose participants cannot be
    * read or updated is kept. No user listener is notified. A call started since is not changed. A client that
-   * subscribes or joins, or a call started again, after the clients were read and before the statements run is not
-   * seen: the call can be stopped, or the participant set leaved, although they are in it. It runs in a request of the
-   * portal container.
+   * subscribes or joins after the clients were read and before the statements run is not seen: the call can be
+   * stopped, or the participant set leaved, although they are in it. A call started again meanwhile is not stopped,
+   * but when a client was subscribed to it before, a participant who joined it since can be set leaved. It runs in a
+   * request of the portal container.
    *
    * @param heldClients the clients subscribed to calls, by call id then user id
    */
@@ -2002,7 +2003,7 @@ public class WebConferencingService implements Startable {
         if (call.getLastDate() == null || call.getLastDate().before(latestStart)) {
           Map<String, Set<String>> clients = heldClients.get(call.getId());
           if (clients == null || !keepSubscribedClients(call.getId(), clients)) {
-            leaveParticipants(call.getId());
+            leaveParticipants(call.getId(), latestStart);
             keptCallIds.remove(call.getId());
           }
         }
@@ -2057,6 +2058,22 @@ public class WebConferencingService implements Startable {
   private void leaveParticipants(String callId) {
     try {
       int parts = participantsStorage.updateParticipantStateByCallId(UserState.LEAVED, callId);
+      LOG.info("State of {} participants of call {} were updated to {} ", parts, callId, UserState.LEAVED);
+    } catch (Exception e) {
+      LOG.error("Error while updating participants state ", e);
+    }
+  }
+
+  /**
+   * Sets the participants of a call leaved, only while the call is still started and was last started before a date,
+   * or has no start date.
+   *
+   * @param callId the call id
+   * @param latestStart the participants of a call last started at this date or later are not changed
+   */
+  private void leaveParticipants(String callId, Date latestStart) {
+    try {
+      int parts = participantsStorage.updateParticipantStateByCallId(UserState.LEAVED, callId, latestStart);
       LOG.info("State of {} participants of call {} were updated to {} ", parts, callId, UserState.LEAVED);
     } catch (Exception e) {
       LOG.error("Error while updating participants state ", e);

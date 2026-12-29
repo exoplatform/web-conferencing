@@ -121,6 +121,32 @@ public class ParticipantDAO extends GenericDAOJPAImpl<ParticipantEntity, Partici
   }
 
   /**
+   * Updates the state of the participants of a call, only while the call is still started and was last started
+   * before a date, or has no start date: the participants of a call stopped or started again meanwhile are unchanged.
+   *
+   * @param state the new state
+   * @param callId the call id
+   * @param latestStart the participants of a call last started at this date or later are not updated
+   * @return the number of updated participants
+   */
+  // @ExoTransactional as the sibling conditional updates: same EntityManager and transaction model; its replacement is EXO-93034
+  @ExoTransactional
+  public int updateParticipantStateByCallId(String state, String callId, Date latestStart) {
+    return updateParticipantStateByCallId(getEntityManager(), state, callId, latestStart);
+  }
+
+  static int updateParticipantStateByCallId(EntityManager entityManager, String state, String callId, Date latestStart) {
+    return entityManager.createQuery("UPDATE WebConfParticipant p SET p.state = :state WHERE p.callId = :callId"
+        + " AND EXISTS (SELECT c.id FROM WebConfCall c WHERE c.id = :callId AND c.state = :started"
+        + " AND (c.lastDate IS NULL OR c.lastDate < :latestStart))")
+                        .setParameter("state", state)
+                        .setParameter(CALL_ID, callId)
+                        .setParameter(STARTED, CallState.STARTED)
+                        .setParameter(LATEST_START, latestStart)
+                        .executeUpdate();
+  }
+
+  /**
    * Marks a call participant as having missed the call, only while the participant is still invited and the
    * call still started, from a start not later than the given date: among concurrent writers (several cluster
    * nodes, a join or a decline committed meanwhile, the call stopped or started again), the participant is

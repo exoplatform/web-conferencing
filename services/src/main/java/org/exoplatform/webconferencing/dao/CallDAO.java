@@ -49,6 +49,8 @@ public class CallDAO extends GenericDAOJPAImpl<CallEntity, String> {
   /** The Constant USER_CALL_DAYS_LIVETIME. */
   public static final int USER_CALL_DAYS_LIVETIME = 2;
 
+  private static final String STATE = "state";
+
   /**
    * Instantiates a new call DAO.
    */
@@ -170,7 +172,7 @@ public class CallDAO extends GenericDAOJPAImpl<CallEntity, String> {
    */
   public List<CallEntity> findGroupCallsByState(String state) {
     TypedQuery<CallEntity> query = getEntityManager().createNamedQuery("WebConfCall.findGroupCallsByState", CallEntity.class)
-            .setParameter("state", state);
+            .setParameter(STATE, state);
     try {
       return query.getResultList();
     } catch (NoResultException e) {
@@ -187,7 +189,7 @@ public class CallDAO extends GenericDAOJPAImpl<CallEntity, String> {
   @ExoTransactional
   public int updateStartedCallState(String state) {
     Query query = getEntityManager().createQuery("UPDATE WebConfCall c SET c.state = :state  WHERE c.state = 'started'")
-            .setParameter("state", state);
+            .setParameter(STATE, state);
 
     return query.executeUpdate();
   }
@@ -215,7 +217,7 @@ public class CallDAO extends GenericDAOJPAImpl<CallEntity, String> {
     if (!keptCallIds.isEmpty()) {
       statement += " AND c.id NOT IN (:keptCallIds)";
     }
-    Query query = entityManager.createQuery(statement).setParameter("state", state).setParameter("latestStart", latestStart);
+    Query query = entityManager.createQuery(statement).setParameter(STATE, state).setParameter("latestStart", latestStart);
     if (!keptCallIds.isEmpty()) {
       query.setParameter("keptCallIds", keptCallIds);
     }
