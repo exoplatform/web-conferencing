@@ -565,6 +565,8 @@ public class WebConferencingService implements Startable {
   /** The name under which the secret of the call session tokens is resolved. */
   static final String                                SECRET_KEY_NAME        = "webconferencing.jwt.secret";
 
+  private static final String                        PARTICIPANTS_STATE_ERROR = "Error while updating participants state ";
+
   /** SHA-256 of the values that do not count as the installation's own. */
   static final String[]                              SECRET_KEY_REFUSED_SHA256 = {
       "059ad5e40ec22575e696893fdbaca768594b74f66e58337f0b3ea103f34a6208",
@@ -1988,8 +1990,8 @@ public class WebConferencingService implements Startable {
    * read or updated is kept. No user listener is notified. A call started since is not changed. A client that
    * subscribes or joins after the clients were read and before the statements run is not seen: the call can be
    * stopped, or the participant set leaved, although they are in it. A call started again meanwhile is not stopped,
-   * but when a client was subscribed to it before, a participant who joined it since can be set leaved. It runs in a
-   * request of the portal container.
+   * but when a client was subscribed to it before, a participant who joined it, or was invited to it, since can be set
+   * leaved. It runs in a request of the portal container.
    *
    * @param heldClients the clients subscribed to calls, by call id then user id
    */
@@ -2045,7 +2047,7 @@ public class WebConferencingService implements Startable {
       }
       return stillJoined;
     } catch (Exception e) {
-      LOG.error("Error while updating participants state ", e);
+      LOG.error(PARTICIPANTS_STATE_ERROR, e);
       return true;
     }
   }
@@ -2060,7 +2062,7 @@ public class WebConferencingService implements Startable {
       int parts = participantsStorage.updateParticipantStateByCallId(UserState.LEAVED, callId);
       LOG.info("State of {} participants of call {} were updated to {} ", parts, callId, UserState.LEAVED);
     } catch (Exception e) {
-      LOG.error("Error while updating participants state ", e);
+      LOG.error(PARTICIPANTS_STATE_ERROR, e);
     }
   }
 
@@ -2076,7 +2078,7 @@ public class WebConferencingService implements Startable {
       int parts = participantsStorage.updateParticipantStateByCallId(UserState.LEAVED, callId, latestStart);
       LOG.info("State of {} participants of call {} were updated to {} ", parts, callId, UserState.LEAVED);
     } catch (Exception e) {
-      LOG.error("Error while updating participants state ", e);
+      LOG.error(PARTICIPANTS_STATE_ERROR, e);
     }
   }
 
