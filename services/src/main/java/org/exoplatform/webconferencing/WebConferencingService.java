@@ -210,13 +210,13 @@ public class WebConferencingService implements Startable {
   protected static final String SECRET_KEY                   = "secret-key";
 
   /**
-   * The init param holding how long, in seconds, the leave of a call window whose connection ended waits, once
-   * Cometd detected that end: a window reloaded joins again meanwhile and stays in the call.
+   * The init param holding how long, in seconds, the leave of a call window waits once its subscription to the
+   * call ended: a window reloaded joins again meanwhile and stays in the call.
    */
   protected static final String LEAVE_GRACE_TIME             = "leave-grace-time";
 
   /** The default leave grace time, in seconds. */
-  protected static final long   DEFAULT_LEAVE_GRACE_TIME     = 0;
+  protected static final long   DEFAULT_LEAVE_GRACE_TIME     = 10;
 
   /** The longest leave grace time, in seconds. */
   protected static final long   MAX_LEAVE_GRACE_TIME         = Integer.MAX_VALUE / 1000;
@@ -386,7 +386,7 @@ public class WebConferencingService implements Startable {
   /** The secret key. */
   protected final String                             secretKey;
 
-  /** How long, in seconds, the leave of a call window whose connection ended waits. */
+  /** How long, in seconds, the leave of a call window whose subscription to its call ended waits. */
   protected final long                               leaveGraceTime;
 
   /** The organization. */
@@ -2653,11 +2653,11 @@ public class WebConferencingService implements Startable {
   }
 
   /**
-   * Gets how long, in seconds, the leave of a call window whose connection to its call ended waits before it
-   * applies, counted from when Cometd detected that end (its session expiry for a window that unloaded without a
-   * word, about 10 seconds over WebSocket): a window reloaded that joins the call again meanwhile from a new
-   * client, or a window reconnected that subscribed to the call again with the same client, keeps its user in the
-   * call. <code>0</code> applies the leave once that end is detected.
+   * Gets how long, in seconds, the leave of a call window waits before it applies, counted from the end of its
+   * subscription to the call: when the window, closed or reloaded, unsubscribes, or when its Cometd session expires
+   * after a crash or a network loss. A window reloaded that joins the call again meanwhile from a new client, or a
+   * window reconnected that subscribed to the call again with the same client, keeps its user in the call.
+   * <code>0</code> applies the leave at once, which ends a 1:1 call whose window is reloaded.
    *
    * @return the leave grace time in seconds
    */
