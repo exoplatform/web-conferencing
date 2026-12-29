@@ -82,6 +82,7 @@ import org.exoplatform.services.security.IdentityRegistry;
 import org.exoplatform.web.security.codec.CodecInitializer;
 import org.exoplatform.webconferencing.CallInfo;
 import org.exoplatform.webconferencing.CallState;
+import org.exoplatform.webconferencing.InstallationSecretService;
 import org.exoplatform.webconferencing.WebConferencingService;
 import org.exoplatform.webconferencing.support.CallLogService;
 
@@ -617,7 +618,8 @@ class CometdWebConferencingServiceClusterTest {
             null,
             initParams,
             null,
-            mock(CodecInitializer.class));
+            mock(CodecInitializer.class),
+            mock(InstallationSecretService.class));
     }
 
     void alert(String userId) {

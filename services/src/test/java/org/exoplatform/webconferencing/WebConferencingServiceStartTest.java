@@ -113,7 +113,8 @@ class WebConferencingServiceStartTest {
                                                                 null,
                                                                 initParams,
                                                                 null,
-                                                                codecInitializer);
+                                                                codecInitializer,
+                                                                mock(InstallationSecretService.class));
     createdBefore = System.currentTimeMillis();
     service = spy(created);
   }
