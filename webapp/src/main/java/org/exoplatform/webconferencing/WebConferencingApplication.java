@@ -28,8 +28,9 @@ import io.meeds.spring.kernel.PortalApplicationContextInitializer;
  * <p>
  * Web Conferencing has historically been a pure eXo Kernel add-on with no
  * Spring context at all. It gets one here for the beans the platform's newer
- * extension points take: the Application Center badge, the recordings REST
- * ({@code CallRecordingRest}, under {@code /webconferencing/rest/}) and the
+ * extension points take: the Application Center badge, the REST of the
+ * recordings and of several persons at once ({@code CallRecordingRest} and
+ * {@code CallPersonRest}, under {@code /webconferencing/rest/}) and the
  * assistant tools ({@code MeetingRecordingMcpTool}). Extending {@link PortalApplicationContextInitializer}
  * registers this WAR's context with the Kernel before the portal container
  * boots, so beans of this add-on and of the platform become mutually injectable
@@ -39,8 +40,8 @@ import io.meeds.spring.kernel.PortalApplicationContextInitializer;
  * The scan is deliberately narrow. Only {@link #MODULE_NAME} is scanned, and
  * the classes shipped under that package by {@code web-conferencing-jitsi} and
  * by {@code external-visio-connector} carry no Spring annotation whatsoever —
- * so this context registers the badge plugin and its listener, the recordings
- * REST and the assistant tools, and nothing else. No JPA and no Liquibase
+ * so this context registers the badge plugin and its listener, the two REST
+ * classes and the assistant tools, and nothing else. No JPA and no Liquibase
  * integration is declared: this add-on keeps managing its own schema through
  * the Kernel, and pulling those in would put a second, competing persistence
  * bootstrap in front of it.

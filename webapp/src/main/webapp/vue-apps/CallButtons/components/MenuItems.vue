@@ -94,7 +94,10 @@ export default {
       }
     },
     startCall() {
-      this.providersbutton[0].callSettings.onCallOpen();
+      const button = this.providersbutton.find(({callSettings}) => callSettings && callSettings.onCallOpen);
+      if (button) {
+        button.callSettings.onCallOpen();
+      }
     },
     passRefs() {
       this.$emit('getRefs', this.$refs);

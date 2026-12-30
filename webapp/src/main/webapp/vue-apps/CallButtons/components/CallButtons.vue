@@ -176,17 +176,24 @@ export default {
           const callButtons = [];
           context.parentClasses = this.parentClass;
           const id = context.isSpace ? context.spaceId : context.isUser ? context.userId : context.roomId;
-          webConferencing.getAllProviders(id).then(providers => {
-            Promise.all(providers.map(provider => {
+          const ofUser = !context.isSpace && context.isUser;
+          webConferencing.getAllProviders(id, false, ofUser).then(providers => {
+            return Promise.all(providers.map(provider => {
               if (provider.isInitialized && provider.configured) {
-                return provider.callButton(context).then(components => {
-                  callButtons.push(...components);
-                });
+                // A connector which rejects gives no button, the others keep theirs
+                return new Promise(resolve => resolve(provider.callButton(context)))
+                  .then(components => callButtons.push(...components))
+                  .catch(err => {
+                    // A connector rejects with a text when it has no error to report, or once it has logged it
+                    const level = typeof err === 'string' ? 'debug' : 'error';
+                    this.log[level](`No call button from ${provider.getTitle()}`, err);
+                  });
               }
             })).then(() => {
               // Tri en fonction de la valeur de l'attribut "urlConnector"
-              callButtons.sort((a, b) => (b.callSettings.urlConnector ? 1 : -1) - (a.callSettings.urlConnector ? 1 : -1));
-              Promise.allSettled(callButtons).then(resCallButtons => {
+              const rank = ({callSettings}) => Number(Boolean(callSettings && callSettings.urlConnector));
+              callButtons.sort((a, b) => rank(b) - rank(a));
+              return Promise.allSettled(callButtons).then(resCallButtons => {
                 resCallButtons.forEach(button => {
                   if (button.status === 'fulfilled') {
                     this.providersButton.push(button.value);
@@ -199,6 +206,11 @@ export default {
               });
             });
             
+          }).catch(err => {
+            this.log.error('Error building call buttons', err);
+            // The buttons which could not be created would fail again
+            this.providersButton.splice(0);
+            thevue.createButtons();
           });
         } else if (context && !context.details) {
           // mini chat - TODO whata a logic for mini chat with context w/o details??

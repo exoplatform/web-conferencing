@@ -57,6 +57,9 @@ public class ContextInfo {
   /** How long, in seconds, a started call alerts its participants. */
   private long                                       incomingCallTimeout;
 
+  /** The current user, when the context is read for a page. */
+  private UserInfo                                   user;
+
   /**
    * Instantiates a new context info.
    *
@@ -164,6 +167,24 @@ public class ContextInfo {
    */
   public Set<CallProviderConfiguration> getProvidersConfig() {
     return providersConfig;
+  }
+
+  /**
+   * Gets the current user.
+   *
+   * @return the current user, can be <code>null</code>
+   */
+  public UserInfo getUser() {
+    return user;
+  }
+
+  /**
+   * Sets the current user.
+   *
+   * @param user the current user
+   */
+  public void setUser(UserInfo user) {
+    this.user = user;
   }
 
   /**
