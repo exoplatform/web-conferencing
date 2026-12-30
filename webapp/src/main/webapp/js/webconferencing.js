@@ -631,6 +631,8 @@
 	var getUserInfoReq = function(userId) {
 		var request = $.ajax({
 			async : true,
+			// an unanswered request would hold the next identical one in the browser's cache
+			cache : false,
 			type : "GET",
 			url : prefixUrl + "/portal/rest/webconferencing/user/" + userId
 		});
@@ -700,6 +702,8 @@
 		}
 		var request = $.ajax({
 			async : true,
+			// an unanswered request would hold the next identical one in the browser's cache
+			cache : false,
 			type : "GET",
 			url : url
 		});
@@ -1932,7 +1936,10 @@
 			} else {
 				process = getProvidersConfig(spaceIdentityId,ignoreEnabled);
 				process.done(function(configs) {
-					providersConfig = configs;
+					// the answer about one identity is not the page's list
+					if (spaceIdentityId == null) {
+						providersConfig = configs;
+					}
 				}).fail(function(err) {
 					log.error("Loading providers configuration failed", err);
 				});
@@ -2071,7 +2078,7 @@
       return localContext.promise();
     }
 
-    this.getAllProviders = async function(spaceIdentityId, ignoreEnabled) {
+    this.getAllProviders = async function(spaceIdentityId, ignoreEnabled, providerWait) {
       const webConferencing = this;
       const allProviders = $.Deferred();
       contextInitializer.then(() => {
@@ -2080,17 +2087,24 @@
           Promise.all(
             providersConfig.map(config => {
               var configured = config.configured;
-              return webConferencing.getProvider(config.type).then((provider) => {
+              const loading = webConferencing.getProvider(config.type).then((provider) => {
                 let cloneProvider = { ...provider};
                 cloneProvider.configured = configured;
                 return cloneProvider;
               });
-
+              if (!providerWait) {
+                return loading;
+              }
+              // for a caller which gives a wait, a provider which does not load in time is returned as not initialized,
+              // with what the server says of it
+              const notLoaded = {configured: configured, active: config.active, isInitialized: false, notLoaded: true};
+              const tooLate = new Promise(resolve => window.setTimeout(resolve, providerWait));
+              return Promise.race([loading, tooLate]).then(provider => provider || notLoaded, () => notLoaded);
             })
           ).then(providers => {
             allProviders.resolve(providers);
           });
-        });
+        }, err => allProviders.reject(err));
       });
       return allProviders.promise();
     };
