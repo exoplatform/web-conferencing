@@ -57,10 +57,6 @@
       <module>commons-cometd3</module>
     </depends>
     <depends>
-      <module>jQueryUI12</module>
-      <as>jqueryUI</as>
-    </depends>
-    <depends>
       <module>jQueryPnotify12</module>
     </depends>
     <depends>
