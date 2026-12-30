@@ -56,7 +56,8 @@ import org.exoplatform.webconferencing.domain.ParticipantId;
  * The missed call mark runs through Hibernate on HSQLDB: it marks a participant
  * only while the participant is still invited and the call still started from
  * a start not later than the given date, and only that participant of that
- * call. Index usage and the other engines' behaviour are not covered by this
+ * call. The participants of a call are set leaved only while the call is still
+ * started, from a start before the given date or with no date. Index usage and the other engines' behaviour are not covered by this
  * test, nor the rounding of a start date to whole seconds by a MySQL TIMESTAMP
  * column, which WebConferencingService.LAST_DATE_PRECISION allows for: HSQLDB
  * keeps the fractional seconds.
@@ -477,6 +478,82 @@ class ParticipantDAOTest {
         decliner.getTransaction().rollback();
       }
       decliner.close();
+    }
+  }
+
+  @Test
+  void setsTheParticipantsOfAStartedCallLeft() {
+    assertEquals(3, leave(CALL_ID, LATEST_START));
+
+    assertEquals(UserState.LEAVED, stateOf(CALL_ID, JOHN));
+    assertEquals(UserState.LEAVED, stateOf(CALL_ID, MARY));
+    assertEquals(UserState.LEAVED, stateOf(CALL_ID, PAUL));
+    assertEquals(UserState.INVITED, stateOf(OTHER_CALL_ID, JOHN));
+  }
+
+  @Test
+  void setsNobodyLeftOfACallStartedAgainSinceItWasRead() {
+    CallEntity read = entityManager.find(CallEntity.class, CALL_ID);
+    assertTrue(read.getLastDate().before(LATEST_START));
+    saveLastDate(CALL_ID, new Date(LATEST_START.getTime() + 1000));
+
+    assertEquals(0, leave(CALL_ID, LATEST_START));
+
+    assertEquals(UserState.INVITED, stateOf(CALL_ID, JOHN));
+    assertEquals(UserState.JOINED, stateOf(CALL_ID, MARY));
+    assertEquals(UserState.INVITED, stateOf(CALL_ID, PAUL));
+  }
+
+  @Test
+  void setsTheParticipantsOfACallWithNoDateLeft() {
+    saveLastDate(CALL_ID, null);
+
+    assertEquals(3, leave(CALL_ID, LATEST_START));
+
+    assertEquals(UserState.LEAVED, stateOf(CALL_ID, MARY));
+  }
+
+  @Test
+  void setsNobodyLeftOfACallStartedAtTheDate() {
+    assertEquals(0, leave(CALL_ID, STARTED_AT));
+
+    assertEquals(UserState.JOINED, stateOf(CALL_ID, MARY));
+  }
+
+  @Test
+  void setsNobodyLeftOfACallNoLongerStarted() {
+    stop(CALL_ID);
+
+    assertEquals(0, leave(CALL_ID, LATEST_START));
+
+    assertEquals(UserState.JOINED, stateOf(CALL_ID, MARY));
+  }
+
+  /** Without the annotation the update runs on the request's EntityManager with no transaction around it. */
+  @Test
+  void theLeaveOfACallRunsInATransactionOfItsOwn() throws Exception {
+    Method update = ParticipantDAO.class.getMethod("updateParticipantStateByCallId", String.class, String.class, Date.class);
+
+    assertTrue(update.isAnnotationPresent(ExoTransactional.class), "updateParticipantStateByCallId must be @ExoTransactional");
+  }
+
+  private int leave(String callId, Date latestStart) {
+    entityManager.getTransaction().begin();
+    int updated = ParticipantDAO.updateParticipantStateByCallId(entityManager, UserState.LEAVED, callId, latestStart);
+    entityManager.getTransaction().commit();
+    entityManager.clear();
+    return updated;
+  }
+
+  /** Another server saves the start date of the call, while this one keeps the call as it read it. */
+  private void saveLastDate(String callId, Date lastDate) {
+    EntityManager other = entityManagerFactory.createEntityManager();
+    try {
+      other.getTransaction().begin();
+      other.find(CallEntity.class, callId).setLastDate(lastDate);
+      other.getTransaction().commit();
+    } finally {
+      other.close();
     }
   }
 

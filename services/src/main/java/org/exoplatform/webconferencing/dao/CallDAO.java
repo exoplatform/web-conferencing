@@ -23,9 +23,12 @@ import static org.exoplatform.webconferencing.WebConferencingService.OWNER_TYPE_
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.NoResultException;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.Query;
@@ -45,6 +48,8 @@ public class CallDAO extends GenericDAOJPAImpl<CallEntity, String> {
 
   /** The Constant USER_CALL_DAYS_LIVETIME. */
   public static final int USER_CALL_DAYS_LIVETIME = 2;
+
+  private static final String STATE = "state";
 
   /**
    * Instantiates a new call DAO.
@@ -167,7 +172,7 @@ public class CallDAO extends GenericDAOJPAImpl<CallEntity, String> {
    */
   public List<CallEntity> findGroupCallsByState(String state) {
     TypedQuery<CallEntity> query = getEntityManager().createNamedQuery("WebConfCall.findGroupCallsByState", CallEntity.class)
-            .setParameter("state", state);
+            .setParameter(STATE, state);
     try {
       return query.getResultList();
     } catch (NoResultException e) {
@@ -184,8 +189,38 @@ public class CallDAO extends GenericDAOJPAImpl<CallEntity, String> {
   @ExoTransactional
   public int updateStartedCallState(String state) {
     Query query = getEntityManager().createQuery("UPDATE WebConfCall c SET c.state = :state  WHERE c.state = 'started'")
-            .setParameter("state", state);
+            .setParameter(STATE, state);
 
+    return query.executeUpdate();
+  }
+
+  /**
+   * Updates the state of the started calls last started before a date, but the given ones.
+   *
+   * @param state the new state
+   * @param latestStart the calls last started at this date or later are not updated; a call with no start date is
+   * @param keptCallIds the ids of the calls not updated
+   * @return the number of updated calls
+   */
+  // @ExoTransactional as the sibling updates: same EntityManager and transaction model; its replacement is EXO-93034
+  @ExoTransactional
+  public int updateStartedCallState(String state, Date latestStart, Collection<String> keptCallIds) {
+    return updateStartedCallState(getEntityManager(), state, latestStart, keptCallIds);
+  }
+
+  static int updateStartedCallState(EntityManager entityManager,
+                                    String state,
+                                    Date latestStart,
+                                    Collection<String> keptCallIds) {
+    String statement = "UPDATE WebConfCall c SET c.state = :state WHERE c.state = 'started'"
+        + " AND (c.lastDate IS NULL OR c.lastDate < :latestStart)";
+    if (!keptCallIds.isEmpty()) {
+      statement += " AND c.id NOT IN (:keptCallIds)";
+    }
+    Query query = entityManager.createQuery(statement).setParameter(STATE, state).setParameter("latestStart", latestStart);
+    if (!keptCallIds.isEmpty()) {
+      query.setParameter("keptCallIds", keptCallIds);
+    }
     return query.executeUpdate();
   }
 
