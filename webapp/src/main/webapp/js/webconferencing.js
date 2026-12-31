@@ -637,11 +637,16 @@
 		return initRequest(request);
 	};
 
-	var getSpaceInfoReq = function(spaceId) {
+	/**
+	 * Read a space. With options {members: false}, the answered space holds no
+	 * member.
+	 */
+	var getSpaceInfoReq = function(spaceId, options) {
+		var query = options && options.members === false ? "?members=false" : "";
 		var request = $.ajax({
 			async : true,
 			type : "GET",
-			url : prefixUrl + "/portal/rest/webconferencing/space/" + spaceId
+			url : prefixUrl + "/portal/rest/webconferencing/space/" + spaceId + query
 		});
 		return initRequest(request);
 	};
@@ -860,11 +865,12 @@
      * Returns the context details function in accordance with context.
      */
     var contextDetails = function(context) {
-      return function() {
+      // options apply to a space only, see getSpaceInfoReq
+      return function(options) {
         var details = $.Deferred();
         if (context.isGroup) {
           if (context.isSpace) {
-            getSpaceInfoReq(context.spaceId).done(function(space) {
+            getSpaceInfoReq(context.spaceId, options).done(function(space) {
               details.resolve(space);
             }).fail(function(err) {
               log.trace("Error getting space info " + context.spaceId + " for chat context", err);
@@ -1059,8 +1065,8 @@
 				isIOS : isIOS,
 				isAndroid : isAndroid,
 				isWindowsMobile : isWindowsMobile,
-				details : function() {
-					const	space = getSpaceInfoReq(spaceId);
+				details : function(options) {
+					const	space = getSpaceInfoReq(spaceId, options);
 			  	space.fail(function(err) {
 			  		log.trace("Error getting space info " + spaceId + " for space context", err);
 					});

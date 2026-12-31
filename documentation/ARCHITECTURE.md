@@ -468,6 +468,9 @@ It is an example how a connector module code could look (simplified Template con
      * - details - it's asynchronous function to call, it returns a promise which when resolved 
      *             will provide an object with call information. In general it is a serialized Java class to JSON, 
      *             extended from IdentityInfo - consult related classes for full set of available bean fields.
+     *             For a space, details({members: false}) provides the space, which holds no member: ask
+     *             for it when your connector does not read the members. A Web Conferencing which does not
+     *             know this option ignores it and provides every member.
      *             
      * This method returns a promise. When it resolved it should offer a DOM element of a button(s) container.
      * When rejected (failed), need return an error description text (it may be shown directly to an user), the connector

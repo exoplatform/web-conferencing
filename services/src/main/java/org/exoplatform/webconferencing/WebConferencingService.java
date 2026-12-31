@@ -898,7 +898,49 @@ public class WebConferencingService implements Startable {
    * @throws StorageException if error reading saved group call ID associated with a space
    */
   public SpaceInfo getSpaceInfo(String spacePrettyName) throws IdentityStateException, StorageException {
-    return spaceInfo(spacePrettyName, findSpaceCallId(spacePrettyName));
+    return getSpaceInfo(spacePrettyName, true);
+  }
+
+  /**
+   * Gets the space info, with or without the space members.
+   *
+   * @param spacePrettyName the space pretty name
+   * @param withMembers <code>true</code> for the actual space members at the moment of invocation,
+   *          <code>false</code> for a space which holds no member, none being read
+   * @return the space info, or <code>null</code> if the space is not found
+   * @throws IdentityStateException if error reading space member in Organization Service
+   * @throws StorageException if error reading saved group call ID associated with a space
+   */
+  public SpaceInfo getSpaceInfo(String spacePrettyName, boolean withMembers) throws IdentityStateException,
+                                                                             StorageException {
+    return spaceInfo(spacePrettyName, findSpaceCallId(spacePrettyName), withMembers);
+  }
+
+  /**
+   * Tells whether {@link #getSpaceInfo(String)} answers a user among the members of a space, reading that user only.
+   * The space may list the user in another case than the account's name, which is the one a member is answered
+   * under.
+   *
+   * @param spacePrettyName the space pretty name
+   * @param userName the user name
+   * @return <code>true</code> if the space exists and lists the user, whose account is found, enabled, with a social
+   *         identity, and named exactly <code>userName</code>
+   * @throws IdentityStateException if error reading the user in Organization Service
+   */
+  public boolean isEnabledSpaceMember(String spacePrettyName, String userName) throws IdentityStateException {
+    Space space = spaceService.getSpaceByPrettyName(spacePrettyName);
+    if (space == null || space.getMembers() == null) {
+      return false;
+    }
+    for (String member : space.getMembers()) {
+      if (member.equalsIgnoreCase(userName)) {
+        UserInfo user = userInfo(member);
+        if (user != null && user.getId().equals(userName)) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
   
   /**
@@ -1213,17 +1255,32 @@ public class WebConferencingService implements Startable {
    * @throws IdentityStateException if error reading space member in Organization Service
    */
   protected SpaceInfo spaceInfo(String spacePrettyName, String callId) throws IdentityStateException {
+    return spaceInfo(spacePrettyName, callId, true);
+  }
+
+  /**
+   * Space info, with or without the space members.
+   *
+   * @param spacePrettyName the space pretty name
+   * @param callId the call id
+   * @param withMembers <code>false</code> for a space which holds no member, none being read
+   * @return the space info, or <code>null</code> if the space is not found
+   * @throws IdentityStateException if error reading space member in Organization Service
+   */
+  private SpaceInfo spaceInfo(String spacePrettyName, String callId, boolean withMembers) throws IdentityStateException {
     Space socialSpace = spaceService.getSpaceByPrettyName(spacePrettyName);
     if (socialSpace != null) {
       SpaceInfo space = new SpaceInfo(socialSpace);
-      for (String sm : socialSpace.getMembers()) {
-        UserInfo user = userInfo(sm);
-        if (user != null) {
-          space.addMember(user);
-        } else {
-          LOG.debug("Skipped not found space member " + sm + " of " + spacePrettyName);
-          // for space we have members from inside, thus if it is not found, we ignore him assuming space
-          // should be consistent
+      if (withMembers) {
+        for (String sm : socialSpace.getMembers()) {
+          UserInfo user = userInfo(sm);
+          if (user != null) {
+            space.addMember(user);
+          } else {
+            LOG.debug("Skipped not found space member " + sm + " of " + spacePrettyName);
+            // for space we have members from inside, thus if it is not found, we ignore him assuming space
+            // should be consistent
+          }
         }
       }
       space.setProfileLink(socialSpace.getUrl());
