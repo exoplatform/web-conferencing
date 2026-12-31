@@ -94,7 +94,7 @@ export function saveRooms(userName, rooms) {
  * Remembers one more room.
  *
  * @param {string} userName - the eXo user name
- * @param {object} room - {callId, title, url, shareUrl, providerType, createdAt}
+ * @param {object} room - {callId, title, url, shareUrl, invites, providerType, createdAt}
  * @param {Date} now - the reference instant
  * @returns {Array} the resulting room list
  */
